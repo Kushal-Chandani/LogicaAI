@@ -1,0 +1,1 @@
+"""LogicaAI backend application."""

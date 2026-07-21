@@ -1,0 +1,17 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  background: #f7f5ef;
+  color: #121417;
+}
+
+button,
+a {
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}

@@ -1,0 +1,89 @@
+import stripe
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel
+
+from app.auth import AuthUser, get_current_user
+from app.config import Settings, get_settings
+from app.supabase_repo import SupabaseRepository, get_repository
+
+router = APIRouter(prefix="/billing", tags=["billing"])
+
+
+class RedeemCouponRequest(BaseModel):
+    code: str
+
+
+class CheckoutSessionResponse(BaseModel):
+    checkout_url: str
+
+
+def repo_dep(settings: Settings = Depends(get_settings)) -> SupabaseRepository:
+    return get_repository(settings)
+
+
+@router.post("/redeem-coupon")
+async def redeem_coupon(
+    body: RedeemCouponRequest,
+    user: AuthUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    repo: SupabaseRepository = Depends(repo_dep),
+) -> dict:
+    if body.code.strip().upper() != settings.logicaai_coupon_code:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid coupon code")
+    await repo.sync_profile(user.id, user.email)
+    return await repo.redeem_coupon(user.id, body.code.strip().upper())
+
+
+@router.post("/create-checkout-session", response_model=CheckoutSessionResponse)
+async def create_checkout_session(
+    user: AuthUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    repo: SupabaseRepository = Depends(repo_dep),
+) -> CheckoutSessionResponse:
+    await repo.sync_profile(user.id, user.email)
+    stripe.api_key = settings.stripe_secret_key
+    session = stripe.checkout.Session.create(
+        mode="payment",
+        line_items=[{"price": settings.stripe_price_id, "quantity": 1}],
+        success_url=f"{settings.frontend_url}/paywall?payment=success",
+        cancel_url=f"{settings.frontend_url}/paywall?payment=cancelled",
+        client_reference_id=user.id,
+        customer_email=user.email,
+        metadata={"user_id": user.id, "credits": str(settings.logicaai_initial_credits)},
+    )
+    return CheckoutSessionResponse(checkout_url=session.url)
+
+
+@router.post("/webhook")
+async def stripe_webhook(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    repo: SupabaseRepository = Depends(repo_dep),
+) -> dict[str, str]:
+    payload = await request.body()
+    signature = request.headers.get("stripe-signature")
+    if not signature:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing Stripe signature")
+
+    try:
+        event = stripe.Webhook.construct_event(payload, signature, settings.stripe_webhook_secret)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Stripe webhook") from exc
+
+    if event["type"] == "checkout.session.completed":
+        session = event["data"]["object"]
+        user_id = session.get("client_reference_id") or session.get("metadata", {}).get("user_id")
+        if not user_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing user reference")
+        await repo.grant_payment_credits(
+            user_id=user_id,
+            stripe_session_id=session["id"],
+            stripe_customer_id=session.get("customer"),
+            amount_total=session.get("amount_total"),
+            currency=session.get("currency"),
+            credits=int(session.get("metadata", {}).get("credits", settings.logicaai_initial_credits)),
+        )
+    return {"status": "ok"}
+
+
+stripe_webhook_alias = stripe_webhook
