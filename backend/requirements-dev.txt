@@ -1,0 +1,4 @@
+-r requirements.txt
+testcontainers==4.13.0
+psycopg[binary]==3.2.10
+pypdf==7.4.2

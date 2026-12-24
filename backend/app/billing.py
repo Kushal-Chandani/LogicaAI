@@ -4,9 +4,14 @@ from pydantic import BaseModel
 
 from app.auth import AuthUser, get_current_user
 from app.config import Settings, get_settings
-from app.supabase_repo import SupabaseRepository, get_repository
+from app.supabase_repo import SupabaseRepository, repo_dep
 
 router = APIRouter(prefix="/billing", tags=["billing"])
+
+# Delayed payment methods complete checkout as "unpaid" and send the second event
+# once the money arrives. Granting is idempotent per checkout session.
+CHECKOUT_EVENTS = {"checkout.session.completed", "checkout.session.async_payment_succeeded"}
+PAID_STATUSES = {"paid", "no_payment_required"}
 
 
 class RedeemCouponRequest(BaseModel):
@@ -17,8 +22,12 @@ class CheckoutSessionResponse(BaseModel):
     checkout_url: str
 
 
-def repo_dep(settings: Settings = Depends(get_settings)) -> SupabaseRepository:
-    return get_repository(settings)
+@router.get("/history")
+async def credit_history(
+    user: AuthUser = Depends(get_current_user), repo: SupabaseRepository = Depends(repo_dep)
+) -> list[dict]:
+    """The latest credit changes, newest first."""
+    return await repo.list_credit_history(user.id)
 
 
 @router.post("/redeem-coupon")
@@ -70,8 +79,10 @@ async def stripe_webhook(
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Stripe webhook") from exc
 
-    if event["type"] == "checkout.session.completed":
+    if event["type"] in CHECKOUT_EVENTS:
         session = event["data"]["object"]
+        if session.get("payment_status") not in PAID_STATUSES:
+            return {"status": "awaiting_payment"}
         user_id = session.get("client_reference_id") or session.get("metadata", {}).get("user_id")
         if not user_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing user reference")

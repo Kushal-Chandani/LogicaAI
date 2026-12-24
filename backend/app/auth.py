@@ -4,6 +4,7 @@ import httpx
 from fastapi import Depends, Header, HTTPException, status
 
 from app.config import Settings, get_settings
+from app.net import tls_context
 
 
 @dataclass(frozen=True)
@@ -21,7 +22,7 @@ class SupabaseAuthClient:
             "apikey": self.settings.supabase_anon_key,
             "Authorization": f"Bearer {access_token}",
         }
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(timeout=10, verify=tls_context()) as client:
             response = await client.get(f"{self.settings.supabase_url}/auth/v1/user", headers=headers)
 
         if response.status_code != status.HTTP_200_OK:
