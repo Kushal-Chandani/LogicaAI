@@ -30,6 +30,7 @@ def settings() -> Settings:
         stripe_secret_key="sk_test",
         stripe_webhook_secret="whsec",
         stripe_price_id="price_test",
+        logicaai_encryption_key="MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=",
     )
 
 

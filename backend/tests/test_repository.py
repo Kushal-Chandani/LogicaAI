@@ -92,3 +92,57 @@ async def test_get_entitlement_error_is_propagated(settings, mock_http):
         await SupabaseRepository(settings).get_entitlement("user-1")
 
     assert exc.value.status_code == 503
+
+
+ROW = {"id": "t1", "user_id": "user-1", "seq": 1}
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda r: r.list_provider_keys("user-1"),
+        lambda r: r.get_provider_key("user-1", "groq"),
+        lambda r: r.delete_provider_key("user-1", "groq"),
+        lambda r: r.list_threads("user-1"),
+        lambda r: r.get_thread("user-1", "t1"),
+        lambda r: r.update_thread("user-1", "t1", {"title": "x"}),
+        lambda r: r.delete_thread("user-1", "t1"),
+        lambda r: r.list_messages("user-1", "t1"),
+    ],
+)
+async def test_every_table_query_filters_by_user(settings, mock_http, call):
+    requests = mock_http(200, [ROW])
+
+    await call(SupabaseRepository(settings))
+
+    assert requests[0].url.params["user_id"] == "eq.user-1"
+
+
+async def test_provider_key_list_leaves_out_the_ciphertext(settings, mock_http):
+    requests = mock_http(200, [])
+
+    await SupabaseRepository(settings).list_provider_keys("user-1")
+
+    assert "encrypted_key" not in requests[0].url.params["select"]
+
+
+async def test_missing_thread(settings, mock_http):
+    mock_http(200, [])
+    repository = SupabaseRepository(settings)
+
+    assert await repository.get_thread("user-1", "t1") is None
+    with pytest.raises(HTTPException) as exc:
+        await repository.update_thread("user-1", "t1", {"title": "x"})
+    assert exc.value.status_code == 404
+
+
+async def test_messages_are_saved_in_one_request(settings, mock_http):
+    requests = mock_http(200, [ROW])
+    messages = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]
+
+    await SupabaseRepository(settings).add_messages("user-1", "t1", messages)
+
+    assert json.loads(requests[0].content) == [
+        {"role": "user", "content": "a", "user_id": "user-1", "thread_id": "t1"},
+        {"role": "assistant", "content": "b", "user_id": "user-1", "thread_id": "t1"},
+    ]

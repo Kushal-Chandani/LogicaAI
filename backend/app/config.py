@@ -1,8 +1,10 @@
 from functools import lru_cache
 from typing import Annotated
 
-from pydantic import AfterValidator, AnyHttpUrl, Field
+from pydantic import AfterValidator, AnyHttpUrl, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.crypto import parse_key
 
 # AnyHttpUrl appends a trailing slash to bare hosts, which would produce
 # "//path" when joined as f"{url}/path".
@@ -28,6 +30,13 @@ class Settings(BaseSettings):
 
     logicaai_coupon_code: str = "SID_DRDROID"
     logicaai_initial_credits: int = Field(default=5, ge=1)
+    logicaai_encryption_key: str = Field(repr=False)
+
+    @field_validator("logicaai_encryption_key")
+    @classmethod
+    def check_encryption_key(cls, value: str) -> str:
+        parse_key(value)
+        return value
 
 
 @lru_cache

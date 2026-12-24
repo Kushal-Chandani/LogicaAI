@@ -1,0 +1,20 @@
+import type { Message } from "@/lib/api";
+
+export function MessageList({ messages }: { messages: Message[] }) {
+  return (
+    <ol className="mx-auto grid max-w-3xl gap-4" aria-label="Messages">
+      {messages.map((message) => (
+        <li
+          key={message.id}
+          className={
+            message.role === "user"
+              ? "ml-auto max-w-[85%] border border-ink bg-ink px-4 py-3 text-white"
+              : "border border-line bg-white px-4 py-3 text-ink"
+          }
+        >
+          <p className="whitespace-pre-wrap break-words leading-7">{message.content}</p>
+        </li>
+      ))}
+    </ol>
+  );
+}

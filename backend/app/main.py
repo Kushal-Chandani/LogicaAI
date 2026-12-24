@@ -4,7 +4,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.auth import AuthUser, get_current_user
 from app.billing import router as billing_router, stripe_webhook_alias
 from app.config import get_settings
+from app.providers import router as providers_router
 from app.supabase_repo import SupabaseRepository, repo_dep
+from app.threads import router as threads_router
 
 
 def create_app() -> FastAPI:
@@ -33,6 +35,8 @@ def create_app() -> FastAPI:
         return {"user": {"id": user.id, "email": user.email}, "entitlement": entitlement}
 
     app.include_router(billing_router)
+    app.include_router(providers_router)
+    app.include_router(threads_router)
     app.add_api_route("/api/webhooks/stripe", stripe_webhook_alias, methods=["POST"], tags=["billing"])
     return app
 

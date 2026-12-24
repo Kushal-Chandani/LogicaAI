@@ -68,6 +68,89 @@ class SupabaseRepository:
             raise HTTPException(status_code=response.status_code, detail=response.text)
         return response.json()
 
+    async def _rest(
+        self,
+        method: str,
+        table: str,
+        params: dict[str, str] | None = None,
+        json: Any = None,
+        prefer: str = "return=representation",
+    ) -> list[dict[str, Any]]:
+        """Call a table directly. The service role bypasses RLS: always filter by user_id."""
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.request(
+                method,
+                f"{self.settings.supabase_url}/rest/v1/{table}",
+                headers={**self.headers, "Prefer": prefer},
+                params=params,
+                json=json,
+            )
+        if response.status_code >= 400:
+            raise HTTPException(status_code=response.status_code, detail=response.text)
+        return response.json()
+
+    async def list_provider_keys(self, user_id: str) -> list[dict[str, Any]]:
+        return await self._rest(
+            "GET", "provider_keys", {"user_id": f"eq.{user_id}", "select": "provider,base_url,model,key_hint"}
+        )
+
+    async def get_provider_key(self, user_id: str, provider: str) -> dict[str, Any] | None:
+        rows = await self._rest("GET", "provider_keys", {"user_id": f"eq.{user_id}", "provider": f"eq.{provider}"})
+        return rows[0] if rows else None
+
+    async def save_provider_key(self, user_id: str, provider: str, row: dict[str, Any]) -> None:
+        await self._rest(
+            "POST",
+            "provider_keys",
+            json={**row, "user_id": user_id, "provider": provider},
+            prefer="return=representation,resolution=merge-duplicates",
+        )
+
+    async def delete_provider_key(self, user_id: str, provider: str) -> None:
+        await self._rest("DELETE", "provider_keys", {"user_id": f"eq.{user_id}", "provider": f"eq.{provider}"})
+
+    async def list_threads(self, user_id: str) -> list[dict[str, Any]]:
+        return await self._rest(
+            "GET", "threads", {"user_id": f"eq.{user_id}", "order": "updated_at.desc", "limit": "200"}
+        )
+
+    async def get_thread(self, user_id: str, thread_id: str) -> dict[str, Any] | None:
+        rows = await self._rest("GET", "threads", {"user_id": f"eq.{user_id}", "id": f"eq.{thread_id}"})
+        return rows[0] if rows else None
+
+    async def create_thread(self, user_id: str, title: str, provider: str, model: str) -> dict[str, Any]:
+        row = {"user_id": user_id, "title": title, "provider": provider, "model": model}
+        return (await self._rest("POST", "threads", json=row))[0]
+
+    async def update_thread(self, user_id: str, thread_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        params = {"user_id": f"eq.{user_id}", "id": f"eq.{thread_id}"}
+        rows = await self._rest("PATCH", "threads", params, changes)
+        if not rows:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Thread not found")
+        return rows[0]
+
+    async def delete_thread(self, user_id: str, thread_id: str) -> None:
+        await self._rest("DELETE", "threads", {"user_id": f"eq.{user_id}", "id": f"eq.{thread_id}"})
+
+    async def list_messages(self, user_id: str, thread_id: str) -> list[dict[str, Any]]:
+        """The newest messages of a thread, oldest first."""
+        params = {
+            "user_id": f"eq.{user_id}",
+            "thread_id": f"eq.{thread_id}",
+            "order": "seq.desc",
+            "limit": "500",
+        }
+        return (await self._rest("GET", "messages", params))[::-1]
+
+    async def add_messages(
+        self, user_id: str, thread_id: str, messages: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        rows = [{**message, "user_id": user_id, "thread_id": thread_id} for message in messages]
+        saved = await self._rest("POST", "messages", json=rows)
+        # The trigger sets updated_at on any update, which moves the thread to the top.
+        await self.update_thread(user_id, thread_id, {"user_id": user_id})
+        return sorted(saved, key=lambda row: row["seq"])
+
 
 def repo_dep(settings: Settings = Depends(get_settings)) -> SupabaseRepository:
     return SupabaseRepository(settings)

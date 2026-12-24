@@ -221,3 +221,59 @@ def test_first_migration_alone_lets_anyone_grant_credits(make_db):
 
     db.execute("reset role")
     assert credits(db, user) == 999
+
+
+def new_thread(db, user):
+    return scalar(
+        db, "insert into threads (user_id, title, provider, model) values (%s, 't', 'groq', 'm') returning id", user
+    )
+
+
+def add_message(db, user, thread):
+    db.execute("insert into messages (thread_id, user_id, role, content) values (%s, %s, 'user', 'hi')", [thread, user])
+
+
+def act_as(db, user):
+    db.execute("set role authenticated")
+    db.execute("select set_config('request.jwt.claim.sub', %s, false)", [str(user)])
+
+
+def test_threads_and_messages_are_private(db):
+    me, other = new_user(db), new_user(db)
+    for user in (me, other):
+        add_message(db, user, new_thread(db, user))
+
+    act_as(db, me)
+
+    assert db.execute("select user_id from threads").fetchall() == [(me,)]
+    assert db.execute("select user_id from messages").fetchall() == [(me,)]
+
+
+def test_message_cannot_be_added_to_another_users_thread(db):
+    me, other = new_user(db), new_user(db)
+
+    with pytest.raises(errors.ForeignKeyViolation):
+        add_message(db, me, new_thread(db, other))
+
+
+def test_deleting_a_thread_deletes_its_messages(db):
+    user = new_user(db)
+    thread = new_thread(db, user)
+    add_message(db, user, thread)
+
+    db.execute("delete from threads where id = %s", [thread])
+
+    assert scalar(db, "select count(*) from messages") == 0
+
+
+def test_provider_keys_are_hidden_from_clients(db):
+    user = new_user(db)
+    db.execute(
+        "insert into provider_keys (user_id, provider, base_url, model, encrypted_key, key_hint)"
+        " values (%s, 'groq', 'u', 'm', 'c', 'h')",
+        [user],
+    )
+
+    act_as(db, user)
+
+    assert db.execute("select * from provider_keys").fetchall() == []

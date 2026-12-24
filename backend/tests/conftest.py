@@ -1,4 +1,6 @@
+import json
 import os
+from uuid import uuid4
 
 # app.main builds the app at import time, so settings must exist first. Assigning
 # (rather than setdefault) keeps a developer's real .env out of the tests.
@@ -13,6 +15,7 @@ TEST_ENV = {
     "STRIPE_PRICE_ID": "price_test",
     "LOGICAAI_COUPON_CODE": "SID_DRDROID",
     "LOGICAAI_INITIAL_CREDITS": "5",
+    "LOGICAAI_ENCRYPTION_KEY": "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=",
 }
 os.environ.update(TEST_ENV)
 
@@ -34,6 +37,9 @@ class FakeRepo:
         self.redeemed = []
         self.payments = []
         self.entitlement = {"user_id": USER.id, "credits": 5, "status": "active"}
+        self.provider_keys = {}
+        self.threads = {}
+        self.messages = []
 
     async def sync_profile(self, user_id, email):
         self.synced.append((user_id, email))
@@ -49,6 +55,45 @@ class FakeRepo:
 
     async def get_entitlement(self, user_id):
         return self.entitlement
+
+    async def list_provider_keys(self, user_id):
+        return [row for (owner, _), row in self.provider_keys.items() if owner == user_id]
+
+    async def get_provider_key(self, user_id, provider):
+        return self.provider_keys.get((user_id, provider))
+
+    async def save_provider_key(self, user_id, provider, row):
+        self.provider_keys[user_id, provider] = {**row, "provider": provider}
+
+    async def delete_provider_key(self, user_id, provider):
+        self.provider_keys.pop((user_id, provider), None)
+
+    async def list_threads(self, user_id):
+        return [thread for thread in self.threads.values() if thread["user_id"] == user_id]
+
+    async def get_thread(self, user_id, thread_id):
+        thread = self.threads.get(thread_id)
+        return thread if thread and thread["user_id"] == user_id else None
+
+    async def create_thread(self, user_id, title, provider, model):
+        thread = {"id": str(uuid4()), "user_id": user_id, "title": title, "provider": provider, "model": model}
+        self.threads[thread["id"]] = thread
+        return thread
+
+    async def update_thread(self, user_id, thread_id, changes):
+        self.threads[thread_id].update(changes)
+        return self.threads[thread_id]
+
+    async def delete_thread(self, user_id, thread_id):
+        del self.threads[thread_id]
+
+    async def list_messages(self, user_id, thread_id):
+        return [m for m in self.messages if m["user_id"] == user_id and m["thread_id"] == thread_id]
+
+    async def add_messages(self, user_id, thread_id, messages):
+        rows = [{**message, "user_id": user_id, "thread_id": thread_id} for message in messages]
+        self.messages += rows
+        return rows
 
 
 @pytest.fixture
@@ -96,3 +141,49 @@ def mock_http(monkeypatch):
         return requests
 
     return install
+
+
+class FakeModel:
+    """Stands in for the provider API: replays queued replies and records the requests."""
+
+    def __init__(self):
+        self.replies = []
+        self.requests = []
+
+    def reply(self, content=None, **message):
+        self.replies.append({"choices": [{"message": {"role": "assistant", "content": content, **message}}]})
+
+    def fail(self, status_code, body=None):
+        self.replies.append(httpx.Response(status_code, json=body or {}))
+
+    def handle(self, request):
+        self.requests.append(request)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply if isinstance(reply, httpx.Response) else httpx.Response(200, json=reply)
+
+    def bodies(self):
+        return [json.loads(request.content) for request in self.requests]
+
+
+@pytest.fixture
+def model(monkeypatch):
+    fake = FakeModel()
+    monkeypatch.setattr(
+        "app.net.public_client", lambda timeout: httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
+    )
+    return fake
+
+
+@pytest.fixture
+def groq(user_client):
+    """USER has a Groq key."""
+    response = user_client.put("/providers/groq", json={"model": "llama", "api_key": "gsk_secret_key_1234"})
+    assert response.status_code == 204
+
+
+@pytest.fixture
+def thread(user_client, groq):
+    body = {"title": "First question", "provider": "groq", "model": "llama"}
+    return user_client.post("/threads", json=body).json()

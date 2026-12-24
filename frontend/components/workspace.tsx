@@ -1,0 +1,275 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { MessageList } from "@/components/message-list";
+import { ProviderSettings } from "@/components/provider-settings";
+import { api, errorMessage, type Message, type Provider, type Thread } from "@/lib/api";
+
+export function Workspace({ credits }: { credits: number }) {
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [providerId, setProviderId] = useState("");
+  const [model, setModel] = useState("");
+  const [draft, setDraft] = useState("");
+  const [pending, setPending] = useState<{ threadId: string | null; content: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  // Lets slow responses check whether the user has moved to another chat.
+  const activeRef = useRef<string | null>(null);
+
+  const configured = providers.filter((provider) => provider.configured);
+
+  const loadProviders = async () => setProviders(await api<Provider[]>("/providers"));
+  const loadThreads = async () => setThreads(await api<Thread[]>("/threads"));
+
+  useEffect(() => {
+    Promise.all([api<Provider[]>("/providers"), api<Thread[]>("/threads")])
+      .then(([savedProviders, savedThreads]) => {
+        setProviders(savedProviders);
+        setThreads(savedThreads);
+        setLoaded(true);
+      })
+      .catch((cause) => setError(errorMessage(cause)));
+  }, []);
+
+  // Without a choice, fall back to the first provider that has a key.
+  const selected = providerId ? providers.find((provider) => provider.id === providerId) : configured[0];
+  const selectedModel = model || selected?.model || "";
+
+  const activate = (id: string | null) => {
+    activeRef.current = id;
+    setActiveId(id);
+    setMessages([]);
+    setError(null);
+    setShowSettings(false);
+  };
+
+  const newChat = () => {
+    activate(null);
+    setProviderId("");
+    setModel("");
+  };
+
+  const openThread = async (thread: Thread) => {
+    activate(thread.id);
+    setProviderId(thread.provider);
+    setModel(thread.model);
+    try {
+      const { messages: stored } = await api<{ messages: Message[] }>(`/threads/${thread.id}`);
+      if (activeRef.current === thread.id) {
+        setMessages(stored);
+      }
+    } catch (cause) {
+      if (activeRef.current === thread.id) {
+        setError(errorMessage(cause));
+      }
+    }
+  };
+
+  const deleteThread = async (thread: Thread) => {
+    if (!window.confirm(`Delete "${thread.title}"?`)) {
+      return;
+    }
+    try {
+      await api(`/threads/${thread.id}`, "DELETE");
+      setThreads((current) => current.filter((item) => item.id !== thread.id));
+      if (activeRef.current === thread.id) {
+        newChat();
+      }
+    } catch (cause) {
+      setError(errorMessage(cause));
+    }
+  };
+
+  const send = async () => {
+    const content = draft.trim();
+    if (!content || !selected || !selectedModel || pending) {
+      return;
+    }
+    let threadId = activeId;
+    setPending({ threadId, content });
+    setDraft("");
+    setError(null);
+    try {
+      const choice = { provider: selected.id, model: selectedModel };
+      const current = threads.find((thread) => thread.id === threadId);
+      if (!threadId) {
+        const created = await api<Thread>("/threads", "POST", { title: content, ...choice });
+        setThreads((items) => [created, ...items]);
+        if (activeRef.current === null) {
+          activeRef.current = created.id;
+          setActiveId(created.id);
+          setProviderId(created.provider);
+          setModel(created.model);
+        }
+        threadId = created.id;
+        setPending({ threadId, content });
+      } else if (current?.provider !== choice.provider || current?.model !== choice.model) {
+        await api(`/threads/${threadId}`, "PATCH", choice);
+      }
+      const added = await api<Message[]>(`/threads/${threadId}/messages`, "POST", { content });
+      if (activeRef.current === threadId) {
+        setMessages((items) => [...items, ...added]);
+      }
+      await loadThreads();
+    } catch (cause) {
+      if (activeRef.current === threadId) {
+        setError(errorMessage(cause));
+        setDraft((text) => text || content);
+      }
+    } finally {
+      setPending(null);
+    }
+  };
+
+  const showPending = pending !== null && pending.threadId === activeId;
+
+  return (
+    <main className="grid min-h-screen bg-paper lg:h-screen lg:grid-cols-[280px_1fr]">
+      <aside className="flex flex-col border-b border-line bg-white p-6 lg:min-h-0 lg:border-b-0 lg:border-r">
+        <p className="text-sm font-semibold uppercase tracking-[0.18em] text-signal">LogicaAI</p>
+        <button
+          onClick={newChat}
+          className="mt-6 w-full border border-ink bg-ink px-4 py-3 text-left text-sm font-medium text-white"
+        >
+          New chat
+        </button>
+        <nav aria-label="Chats" className="mt-6 max-h-60 flex-1 overflow-y-auto lg:max-h-none">
+          <ul className="grid gap-1">
+            {threads.map((thread) => (
+              <li key={thread.id} className={`flex ${thread.id === activeId ? "bg-paper" : ""}`}>
+                <button
+                  onClick={() => openThread(thread)}
+                  aria-current={thread.id === activeId ? "true" : undefined}
+                  className="min-w-0 flex-1 truncate px-3 py-2 text-left text-sm text-ink"
+                >
+                  {thread.title}
+                </button>
+                <button
+                  onClick={() => deleteThread(thread)}
+                  aria-label={`Delete ${thread.title}`}
+                  className="px-3 text-ink/50 hover:text-signal"
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <button
+          onClick={() => setShowSettings((show) => !show)}
+          className="mt-4 border border-line px-4 py-2 text-left text-sm text-ink"
+        >
+          {showSettings ? "Back to chat" : "Settings"}
+        </button>
+      </aside>
+
+      <section className="flex min-h-0 min-w-0 flex-col p-6">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+          <h1 className="text-2xl font-semibold text-ink">Research workspace</h1>
+          <p className="text-sm text-ink/60">Credits: {credits}</p>
+        </header>
+
+        <div className="flex-1 overflow-y-auto py-6">
+          {showSettings ? (
+            <ProviderSettings providers={providers} onChange={loadProviders} />
+          ) : (
+            <>
+              <MessageList messages={messages} />
+              {showPending ? (
+                <div className="mx-auto mt-4 grid max-w-3xl gap-4">
+                  <p className="ml-auto max-w-[85%] whitespace-pre-wrap break-words border border-ink bg-ink px-4 py-3 leading-7 text-white">
+                    {pending.content}
+                  </p>
+                  <p role="status" className="text-sm text-ink/60">
+                    Thinking...
+                  </p>
+                </div>
+              ) : null}
+              {activeId === null && !pending ? (
+                <div className="mx-auto mt-16 max-w-xl text-center">
+                  <h2 className="text-3xl font-semibold text-ink">What do you want to research?</h2>
+                  {loaded && configured.length === 0 ? (
+                    <p className="mt-3 leading-7 text-ink/65">
+                      First add an API key for a model provider.{" "}
+                      <button className="underline" onClick={() => setShowSettings(true)}>
+                        Open settings
+                      </button>
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+
+        {error ? (
+          <p role="alert" className="mx-auto mb-3 w-full max-w-3xl border border-signal px-4 py-3 text-sm text-signal">
+            {error}
+          </p>
+        ) : null}
+
+        {showSettings ? null : (
+          <form
+            className="mx-auto w-full max-w-3xl border border-line bg-white p-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void send();
+            }}
+          >
+            <textarea
+              aria-label="Message"
+              rows={3}
+              maxLength={20000}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+              placeholder="Ask a question"
+              className="w-full resize-none p-2 outline-none"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Provider"
+                value={selected?.id ?? ""}
+                onChange={(event) => {
+                  setProviderId(event.target.value);
+                  setModel("");
+                }}
+                className="border border-line bg-white px-2 py-2 text-sm"
+              >
+                {selected ? null : <option value="">No provider</option>}
+                {providers
+                  .filter((provider) => provider.configured || provider.id === selected?.id)
+                  .map((provider) => (
+                    <option key={provider.id} value={provider.id}>
+                      {provider.name}
+                    </option>
+                  ))}
+              </select>
+              <input
+                aria-label="Model"
+                value={selectedModel}
+                onChange={(event) => setModel(event.target.value)}
+                className="min-w-0 flex-1 border border-line px-2 py-2 text-sm"
+              />
+              <button
+                disabled={!draft.trim() || !selected || !selectedModel || pending !== null}
+                className="border border-pine bg-pine px-5 py-2 text-sm font-medium text-white disabled:opacity-60"
+              >
+                Send
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+    </main>
+  );
+}

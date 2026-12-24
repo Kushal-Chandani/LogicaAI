@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-LogicaAI is a planned AI deep research platform. Only Phase 1 (social login, paywall, coupon/Stripe credits, protected app shell) exists; the README lists the scope of Phases 2-5 (chat threads, agent loop, usage/cost tracking, PDF reports).
+LogicaAI is a planned AI deep research platform. The README tracks which phases are built and what each remaining one covers.
 
 ## Commands
 
@@ -42,11 +42,15 @@ There is no migration tooling; SQL in `backend/supabase/migrations/` is run agai
 
 **Access gating has two layers.** `frontend/proxy.ts` (Next 16's replacement for `middleware.ts`) only checks that a user is logged in for `/app` and `/paywall`. Entitlement is checked in the server components: `/app` and `/paywall` each call the backend's `GET /auth/session` and redirect to one another based on the result. That endpoint also upserts the profile and an inactive entitlement row. When the backend is down, `/app` redirects to `/paywall?backend=unavailable`. `/paywall?test=stripe` skips the redirect to `/app` so checkout can be tested on an unlocked account.
 
-**Database access.** The backend has no ORM or Supabase SDK. `SupabaseRepository` calls PostgREST over `httpx` with the service role key, which bypasses RLS, so backend code must scope queries by user itself. All writes go through Postgres functions (`sync_profile`, `redeem_coupon`, `grant_payment_credits`) defined in the migration, so credit logic lives in SQL and changes to it need a new migration. They are `security definer` and take the user id as an argument, so any new one must revoke execute from `public, anon, authenticated` as `0002` does; Supabase otherwise exposes it to every client.
+**Database access.** The backend has no ORM or Supabase SDK. `SupabaseRepository` calls PostgREST over `httpx` with the service role key, which bypasses RLS, so backend code must scope queries by user itself. Everything touching credits goes through Postgres functions (`sync_profile`, `redeem_coupon`, `grant_payment_credits`), so credit logic lives in SQL and changes to it need a new migration. They are `security definer` and take the user id as an argument, so any new one must revoke execute from `public, anon, authenticated` as `0002` does; Supabase otherwise exposes it to every client.
 
 **Credits.** Each grant updates `entitlements` and appends to `credit_ledger` in one function call. Idempotency comes from unique constraints: `(user_id, coupon_code)` for coupons and `stripe_session_id` for payments, making webhook retries safe. The Stripe success redirect grants nothing; only the webhook does, and only for paid sessions. Until it arrives, `/paywall?payment=success` shows `PaymentStatus`, which refreshes the page until the entitlement is active. The webhook handler is mounted at both `/billing/webhook` and `/api/webhooks/stripe`.
 
 The coupon is configured in two places that must agree: `LOGICAAI_COUPON_CODE` (checked first, compared to the uppercased input) and the `coupons` table row seeded by the migration. Coupon credits come from the table; payment credits come from `LOGICAAI_INITIAL_CREDITS` via Stripe session metadata.
+
+**Provider keys and outbound requests.** Users bring their own model API keys. `app/crypto.py` encrypts them with the user and provider as authenticated context, so a ciphertext only decrypts in its own row. `provider_keys` has RLS on and no policy, so clients cannot read it. Any request to a user-supplied URL must go through `net.public_client`, which resolves the host itself, refuses non-public addresses and connects to the checked IP. Saving a provider with a new base URL requires the key again, so a stored key is never sent somewhere new.
+
+**Chat.** `messages` are ordered by `seq`, not `created_at`. A question and its answer are saved together, only once the model has answered, so stored history always alternates.
 
 ## Testing
 

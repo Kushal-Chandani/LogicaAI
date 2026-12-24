@@ -4,7 +4,7 @@ LogicaAI is an AI-powered deep research platform that will combine agentic reaso
 
 ## Current Status
 
-Phase 1 is complete and covered by automated tests.
+Phases 1 and 2 are complete and covered by automated tests.
 
 Implemented:
 
@@ -22,11 +22,18 @@ Implemented:
 - Local CORS support for `localhost:3000` and `127.0.0.1:3000`.
 - Defensive frontend handling when the backend is temporarily unavailable.
 
+Phase 2, chat threads and provider keys:
+
+- Research workspace with thread list, message history, and provider and model selection.
+- Bring your own key for Groq, OpenRouter, NVIDIA NIM, or a custom OpenAI-compatible endpoint. Keys are encrypted with AES-256-GCM and never returned by the API.
+- Each thread replays its stored messages to the model, so follow-up questions keep their context.
+- Custom endpoints must be public HTTPS addresses. The backend checks the address on every connection.
+
 Verified by automated checks:
 
-- Backend: auth, billing, signed Stripe webhooks and the Supabase repository layer, with external services faked.
-- Database: both migrations on a real Postgres, covering coupon and payment idempotency, row-level security and function permissions.
-- Frontend: route protection, page redirects, OAuth callback, login and paywall components.
+- Backend: auth, billing, signed Stripe webhooks, threads, provider keys, blocked internal addresses and the Supabase repository layer, with external services faked.
+- Database: all migrations on a real Postgres, covering coupon and payment idempotency, row-level security and function permissions.
+- Frontend: route protection, page redirects, OAuth callback, login, paywall and workspace components.
 - Lint, type check and production build.
 
 Real GitHub/Google login and a real Stripe checkout are not automated. Check them with the review flow below.
@@ -85,6 +92,8 @@ Create local env files from the examples:
 - `backend/.env`
 - `frontend/.env`
 
+`LOGICAAI_ENCRYPTION_KEY` in `backend/.env` must be a base64-encoded 32-byte key; `backend/.env.example` has a command to generate one. Keep it safe: stored provider keys cannot be read without it.
+
 Required services:
 
 - Supabase project with GitHub and/or Google auth enabled.
@@ -129,16 +138,6 @@ http://localhost:3000/paywall?test=stripe
 ```
 
 ## Coming Next
-
-### Phase 2: Chat Threads and Model Key Management
-
-- Add research workspace chat UI with sidebar, new chat button, thread list, message history, and provider selector.
-- Add backend APIs for conversation threads and messages.
-- Add encrypted user API key storage.
-- Support OpenAI-compatible providers including custom endpoint, Groq, OpenRouter, and NVIDIA NIM.
-- Validate custom endpoint URLs so users cannot make the server call internal addresses.
-- Preserve context within each thread by replaying stored messages.
-- Add tests for thread ownership, message persistence, provider validation, and encrypted key storage.
 
 ### Phase 3: Deep Research Agent Loop
 
