@@ -4,11 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workspace } from "@/components/workspace";
 import { ApiError, type RunEvent } from "@/lib/api";
 
-const { api, streamRun } = vi.hoisted(() => ({ api: vi.fn(), streamRun: vi.fn() }));
+const { api, streamRun, downloadReport } = vi.hoisted(() => ({
+  api: vi.fn(),
+  streamRun: vi.fn(),
+  downloadReport: vi.fn(),
+}));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api,
   streamRun,
+  downloadReport,
 }));
 
 const provider = (id: string, name: string, model: string | null) => ({
@@ -24,8 +29,8 @@ const threads = [
   { id: "t2", title: "Second chat", provider: "openrouter", model: "gpt" },
 ];
 const messages = (text: string) => [
-  { id: `${text}-1`, role: "user", content: `${text} question`, sources: [] },
-  { id: `${text}-2`, role: "assistant", content: `${text} answer`, sources: [{ id: 1, title: `${text} source`, url: "https://a.example" }] },
+  { id: `${text}-1`, role: "user", content: `${text} question`, sources: [], activity: [] },
+  { id: `${text}-2`, role: "assistant", content: `${text} answer`, sources: [{ id: 1, title: `${text} source`, url: "https://a.example" }], activity: [] },
 ];
 
 const usage = (input_tokens: number) => ({
@@ -49,6 +54,8 @@ beforeEach(() => {
     "GET /threads/t2/usage": () => usage(0),
     "GET /threads/t3/usage": () => usage(10),
     "GET /prices": () => [],
+    "GET /billing/history": () => [],
+    "GET /reports": () => [],
     "GET /api-keys": () => [],
     "GET /threads/t1": () => ({ ...threads[0], messages: messages("one") }),
     "GET /threads/t2": () => ({ ...threads[1], messages: messages("two") }),
@@ -71,9 +78,11 @@ const answers = (...events: RunEvent[]) =>
     yield* events;
   });
 
-const open = async (title: string) => fireEvent.click(await screen.findByText(title));
+// The open chat's title is also the page heading, so look for chats in the sidebar.
+const chats = () => within(screen.getByRole("navigation", { name: "Chats" }));
+const open = async (title: string) => fireEvent.click(await chats().findByText(title));
 const ask = async (text: string) => {
-  await screen.findByText("First chat");
+  await chats().findByText("First chat");
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: text } });
   fireEvent.click(screen.getByText("Send"));
 };
@@ -179,7 +188,9 @@ describe("Workspace", () => {
     render(<Workspace credits={0} />);
     await ask("More");
 
-    expect((screen.getByText("Get more credits") as HTMLAnchorElement).getAttribute("href")).toBe("/paywall");
+    expect((screen.getByText("Get more credits") as HTMLAnchorElement).getAttribute("href")).toBe(
+      "/paywall?buy=credits",
+    );
     expect((screen.getByText("Send") as HTMLButtonElement).disabled).toBe(true);
     expect(api).not.toHaveBeenCalledWith("/threads", "POST", expect.anything());
   });
@@ -220,6 +231,42 @@ describe("Workspace", () => {
     expect(screen.queryByText(/3,400 in/)).toBeNull();
   });
 
+  it("creates and downloads a report of a finished chat", async () => {
+    const report = { id: "r1", thread_id: "t1", title: "First chat", created_at: "2026-12-24T12:00:00Z" };
+    routes["POST /threads/t1/reports"] = () => report;
+    render(<Workspace credits={5} />);
+    await screen.findByText("First chat");
+    expect(screen.queryByText("Create PDF report")).toBeNull();
+
+    await open("First chat");
+    fireEvent.click(await screen.findByText("Create PDF report"));
+    await waitFor(() => expect(downloadReport).toHaveBeenCalledWith(report));
+
+    fireEvent.click(screen.getByText("Reports"));
+    expect(await screen.findByText(/No reports yet/)).toBeTruthy();
+    expect(screen.queryByLabelText("Message")).toBeNull();
+    fireEvent.click(screen.getByText("Back to chat"));
+    expect(screen.getByText("one answer")).toBeTruthy();
+  });
+
+  it("renames and filters chats", async () => {
+    routes["PATCH /threads/t1"] = () => threads[0];
+    const prompt = vi.spyOn(window, "prompt").mockReturnValue("  ");
+    render(<Workspace credits={5} />);
+    fireEvent.click(await screen.findByLabelText("Rename First chat"));
+    expect(calls("PATCH", "/threads/t1")).toHaveLength(0);
+
+    prompt.mockReturnValue(" Moon ");
+    fireEvent.click(screen.getByLabelText("Rename First chat"));
+    expect(await screen.findByText("Moon")).toBeTruthy();
+    expect(calls("PATCH", "/threads/t1")).toEqual([{ title: "Moon" }]);
+
+    fireEvent.change(screen.getByLabelText("Filter chats"), { target: { value: "mOO" } });
+    expect(screen.queryByText("Second chat")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Filter chats"), { target: { value: "zzz" } });
+    expect(screen.getByText("No matching chats")).toBeTruthy();
+  });
+
   it("deletes a thread after confirmation", async () => {
     routes["DELETE /threads/t1"] = () => undefined;
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
@@ -231,7 +278,7 @@ describe("Workspace", () => {
 
     confirm.mockReturnValue(true);
     fireEvent.click(button);
-    await waitFor(() => expect(screen.queryByText("First chat")).toBeNull());
+    await waitFor(() => expect(chats().queryByText("First chat")).toBeNull());
   });
 
   it("guides new users to add a provider key", async () => {

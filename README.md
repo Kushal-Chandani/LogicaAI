@@ -1,57 +1,103 @@
 # LogicaAI
 
-LogicaAI is an AI-powered deep research platform that combines agentic reasoning, web search, conversation history, and usage tracking. Report artifacts are planned.
+LogicaAI is an AI-powered deep research platform. You ask a question, an agent searches the web and writes an answer with sources, and you can save the result as a PDF report. It uses your own model provider key, tracks tokens and cost per chat, and sells access through credits.
 
-## Current Status
+- `frontend/`: Next.js App Router, TypeScript, Tailwind.
+- `backend/`: Python, FastAPI.
+- Supabase for login and the database, Stripe for payments, Brave Search for web search.
 
-Phases 1 to 4 are complete and covered by automated tests.
+## Status
 
-Implemented:
+All five planned phases are built and covered by automated tests that use stand-ins for the outside services. Real GitHub/Google login, Stripe checkout, model providers, and Brave Search still need a check with real keys. The [review flow](#review-flow) covers that.
 
-- `frontend/`: Next.js App Router, TypeScript, Tailwind UI.
-- `backend/`: Python FastAPI API.
-- Supabase social auth flow for GitHub/Google sign-in.
-- Protected app routing.
-- Paywall after login.
-- Coupon unlock using `SID_DRDROID`.
-- Stripe Checkout test payment flow for `$5`.
-- Stripe webhook handling at both `/billing/webhook` and `/api/webhooks/stripe`.
-- Processing state on the paywall while a payment is being confirmed.
-- Credit grant flow where coupon or successful payment gives `5` credits.
-- Supabase migration for profiles, entitlements, coupons, coupon redemptions, payments, and credit ledger.
-- Local CORS support for `localhost:3000` and `127.0.0.1:3000`.
-- Defensive frontend handling when the backend is temporarily unavailable.
+| Phase | What it added |
+| --- | --- |
+| [1](#phase-1-login-paywall-and-credits) | Login, paywall, coupon and card payments, credits |
+| [2](#phase-2-chat-threads-and-provider-keys) | Chat threads, message history, encrypted provider keys |
+| [3](#phase-3-deep-research-agent) | Research agent with web search, live progress, and sources |
+| [4](#phase-4-usage-cost-and-cache) | Token and cost tracking, response cache, OpenAI-compatible API |
+| [5](#phase-5-pdf-reports-and-workspace-polish) | PDF reports, billing status, and a more complete workspace |
 
-Phase 2, chat threads and provider keys:
+## What Was Built
 
-- Research workspace with thread list, message history, and provider and model selection.
-- Bring your own key for Groq, OpenRouter, NVIDIA NIM, or a custom OpenAI-compatible endpoint. Keys are encrypted with AES-256-GCM and never returned by the API.
-- Each thread replays its stored messages to the model, so follow-up questions keep their context.
-- Custom endpoints must be public HTTPS addresses. The backend checks the address on every connection.
+### Phase 1: Login, Paywall and Credits
 
-Phase 3, deep research agent:
+Users sign in, unlock the app, and receive credits.
 
-- The agent searches the web with Brave Search until it can answer. Without `BRAVE_API_KEY` it answers from the model's own knowledge.
-- Steps stream to the workspace while it works, and answers link the sources they cite.
+- Social login with GitHub and Google through Supabase. `/app` and `/paywall` need a login.
+- A paywall after login. The coupon `SID_DRDROID` or a `$5` Stripe payment gives `5` credits and opens the app.
+- Stripe webhooks at `/billing/webhook` and `/api/webhooks/stripe`. Credits are granted only for paid sessions, and a repeated webhook never grants them twice.
+- After checkout, the paywall shows that the payment is being confirmed and opens the app once credits arrive.
+- Every credit change is recorded in a ledger. Only the backend may call the database functions that change credits.
+- Clear messages when the backend is unavailable.
+
+### Phase 2: Chat Threads and Provider Keys
+
+The app became a chat workspace that uses the user's own model account.
+
+- Threads with stored messages, a sidebar, and a provider and model choice for each chat.
+- Support for Groq, OpenRouter, NVIDIA NIM, and custom OpenAI-compatible endpoints.
+- Provider keys are encrypted with AES-256-GCM and never returned by the API.
+- Each thread sends its stored messages along with a new question, so follow-up questions keep their context.
+- Custom endpoints must be public HTTPS addresses. The backend checks the address on every connection, so it cannot be used to reach internal systems.
+
+### Phase 3: Deep Research Agent
+
+Questions are answered by an agent that can look things up.
+
+- The agent searches the web with Brave Search until it can answer. Without `BRAVE_API_KEY`, it answers from the model's own knowledge.
+- Its steps stream to the workspace while it works. A run finishes and is saved even if the browser disconnects.
+- Answers cite their sources, and only cited sources are stored.
 - One question costs one credit. A failed run is refunded, unless it had already searched the web.
 - Each run is limited to 8 model calls, 12 searches, 5 minutes, and about 200,000 tokens.
-- Input, output, and cached tokens are recorded for every model call.
+- Token usage is recorded for every model call.
 
-Phase 4, usage, cost and cache:
+### Phase 4: Usage, Cost and Cache
+
+Users can see what their research costs, and can use LogicaAI from other apps.
 
 - Each chat shows its input, cached, and output tokens and its cost.
-- Costs use the model prices the user enters in Settings. OpenRouter reports its own costs. A cost without a known price is shown as unknown, not as zero.
+- Costs use the model prices entered in Settings. OpenRouter reports its own costs. A cost without a known price is shown as unknown, not as zero.
 - Identical model requests from the same user are answered from a cache for 24 hours.
-- An OpenAI-compatible endpoint at `/v1/chat/completions`, described below.
+- An [OpenAI-compatible API](#openai-compatible-api) at `/v1/chat/completions`, with its own API keys. Only a hash of each key is stored.
 
-Verified by automated checks:
+### Phase 5: PDF Reports and Workspace Polish
 
-- Backend: auth, billing, signed Stripe webhooks, threads, agent runs and their limits, costs, caching, the OpenAI-compatible endpoint, provider keys, blocked internal addresses and the Supabase repository layer, with external services faked.
-- Database: all migrations on a real Postgres, covering coupon and payment idempotency, credit spending and refunds, row-level security and function permissions.
-- Frontend: route protection, page redirects, OAuth callback, login, paywall and workspace components.
-- Lint, type check and production build.
+Finished research can be kept and shared, and the workspace shows more of what happened.
 
-Real GitHub/Google login, Stripe checkout, model providers, and Brave Search are not automated. Check them with the review flow below.
+- Any finished chat can be turned into a PDF report with its questions, answers, and linked sources. This costs no credit and does not call the model.
+- A report is a copy of the chat at that moment. It stays the same when the chat continues or is deleted.
+- PDFs are created on the server when they are downloaded. Users can only list, download, and delete their own reports.
+- Citations in answers link to their sources, and each answer keeps the list of searches behind it.
+- Chats can be renamed and filtered.
+- Settings shows the credit balance and the latest credit changes, and users can buy more credits at any time.
+
+Report PDFs support Latin, Greek, and Cyrillic text. Chinese, Japanese, Korean, and emoji characters appear as empty boxes.
+
+## Setup
+
+You need a recent Node.js 22 or 24, Python 3.12, and these services:
+
+- A Supabase project with GitHub and/or Google login enabled, and this redirect URL:
+
+```text
+http://localhost:3000/auth/callback
+```
+
+- For GitHub login, this callback URL in the GitHub OAuth app:
+
+```text
+https://<your-supabase-project>.supabase.co/auth/v1/callback
+```
+
+- A Stripe test-mode account with a `$5` price and a webhook secret.
+- Optional: a Brave Search API key.
+
+Then:
+
+1. Run every file in `backend/supabase/migrations/` in the Supabase SQL editor, in order. Do not skip `0002_restrict_rpc_execute.sql`: without it, anyone with the public anon key can grant themselves credits.
+2. Create `backend/.env` and `frontend/.env` from the `.env.example` file next to each.
+3. Set `LOGICAAI_ENCRYPTION_KEY` in `backend/.env`. The example file has a command to generate it. Keep it safe: stored provider keys cannot be read without it.
 
 ## Local Development
 
@@ -71,7 +117,17 @@ npm install
 npm run dev
 ```
 
-Tests:
+Stripe webhooks:
+
+```powershell
+stripe listen --forward-to localhost:8000/api/webhooks/stripe
+```
+
+The app runs at `http://localhost:3000`, and the backend health check is at `http://localhost:8000/health`.
+
+## Tests
+
+The tests need no `.env` files or accounts.
 
 ```powershell
 cd backend
@@ -86,72 +142,21 @@ npm run lint
 npx tsc --noEmit
 ```
 
-The database tests start a Postgres container and are skipped when Docker is not running.
+The database tests run the real migrations in a Postgres container. They are skipped when Docker is not running.
 
-Open:
+## Review Flow
 
-```text
-http://localhost:3000
-```
+Checks each phase with real services:
 
-Backend health check:
-
-```text
-http://localhost:8000/health
-```
-
-## Required Setup
-
-Create local env files from the examples:
-
-- `backend/.env`
-- `frontend/.env`
-
-`LOGICAAI_ENCRYPTION_KEY` in `backend/.env` must be a base64-encoded 32-byte key; `backend/.env.example` has a command to generate one. Keep it safe: stored provider keys cannot be read without it.
-
-Required services:
-
-- Supabase project with GitHub and/or Google auth enabled.
-- Supabase redirect URL:
-
-```text
-http://localhost:3000/auth/callback
-```
-
-- GitHub OAuth callback URL, if using GitHub:
-
-```text
-https://<your-supabase-project>.supabase.co/auth/v1/callback
-```
-
-- Stripe test-mode account with a `$5` price.
-- Stripe webhook secret configured in `backend/.env`.
-- Optional: a Brave Search API key, for web search.
-
-For local Stripe webhook testing:
-
-```powershell
-stripe listen --forward-to localhost:8000/api/webhooks/stripe
-```
-
-## Phase 1 Review Flow
-
-1. Run the Supabase migrations in `backend/supabase/migrations/` in order. `0002_restrict_rpc_execute.sql` is required: without it, anyone with the public anon key can grant themselves credits.
-2. Start the backend and frontend.
-3. Sign in with GitHub or Google.
-4. Confirm the user lands on `/paywall`.
-5. Redeem:
-
-```text
-SID_DRDROID
-```
-
-6. Confirm the user reaches `/app` and sees `Credits: 5`.
-7. To test Stripe after already unlocking the account, open:
-
-```text
-http://localhost:3000/paywall?test=stripe
-```
+1. Sign in with GitHub or Google. You land on `/paywall`.
+2. Redeem `SID_DRDROID`. The app opens with `Credits: 5`.
+3. Open Settings and add a provider key and model.
+4. Ask a question that needs current information. The searches appear while the agent works, and the answer links its sources.
+5. Ask a follow-up question. The answer uses the context of the first one.
+6. Add the model's price in Settings and ask again. The chat shows its cost.
+7. Choose "Create PDF report". The report downloads and is listed under Reports.
+8. Create a LogicaAI API key in Settings and send the request below.
+9. Choose "Buy credits" in Settings and pay with the Stripe test card `4242 4242 4242 4242`. The credits are added once the Stripe webhook arrives; reload the app to see them.
 
 ## OpenAI-Compatible API
 
@@ -169,17 +174,10 @@ curl http://localhost:8000/v1/chat/completions \
 - The `X-LogicaAI-Cache` response header is `hit` or `miss`. Send `Cache-Control: no-cache` to skip the cache.
 - With `"stream": true` the answer arrives in stream format, but only once it is complete.
 
-## Coming Next
-
-### Phase 5: PDF Reports and Polish
-
-- Add report artifact generation from completed research chats.
-- Generate server-side PDFs.
-- Store report metadata and enforce artifact ownership.
-- Polish the workspace UX for sources, tool activity, reports, billing status, and chat history.
-
 ## Notes
 
-- `.env` files are intentionally ignored and should not be committed.
-- Credits pay for research runs. Model usage is billed by the provider to the user's own API key.
+- `.env` files are ignored by Git and should not be committed.
+- Credits pay for research runs and API requests. The model provider bills its usage to the user's own account.
+- Run the backend as a single process. The check that a chat answers one question at a time is kept in memory.
 - Chrome extensions can cause React hydration warnings during local development if they inject attributes into the page.
+- The report fonts in `backend/app/fonts/` are DejaVu Sans, under the license in that folder.

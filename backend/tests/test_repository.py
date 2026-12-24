@@ -155,13 +155,17 @@ async def test_messages_are_saved_in_one_request(settings, mock_http):
         lambda r: r.get_cached_response("user-1", "h", datetime.now(UTC)),
         lambda r: r.save_cached_response("user-1", "h", {}, datetime.now(UTC), timedelta(hours=1)),
         lambda r: r.list_prices("user-1"),
+        lambda r: r.list_credit_history("user-1"),
+        lambda r: r.list_reports("user-1"),
+        lambda r: r.get_report("user-1", "r1"),
+        lambda r: r.delete_report("user-1", "r1"),
         lambda r: r.get_price("user-1", "groq", "m"),
         lambda r: r.delete_price("user-1", "groq", "m"),
         lambda r: r.list_api_keys("user-1"),
         lambda r: r.delete_api_key("user-1", "k1"),
     ],
 )
-async def test_every_phase_4_query_filters_by_user(settings, mock_http, call):
+async def test_every_other_query_filters_by_user(settings, mock_http, call):
     requests = mock_http(200, [{"response": {}}])
 
     await call(SupabaseRepository(settings))

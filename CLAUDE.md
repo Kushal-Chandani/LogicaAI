@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-LogicaAI is a planned AI deep research platform. The README tracks which phases are built and what each remaining one covers.
+LogicaAI is an AI deep research platform. The README describes what each of its five build phases added.
 
 ## Commands
 
@@ -55,6 +55,8 @@ The coupon is configured in two places that must agree: `LOGICAAI_COUPON_CODE` (
 **Agent runs.** `POST /threads/{id}/messages` (`app/runs.py`) spends one credit, then starts a background task and streams its events as SSE. The task is separate from the response, so a run finishes and is saved even if the client disconnects. `_active_threads` allows one run per thread, but only within a single process. `app/agent.py` holds the loop and its limits; on the last allowed step it sends `tool_choice: "none"` to force an answer. Failed runs are refunded, except provider errors after a search: custom endpoints are user-controlled, so refunding those would give away free searches. Source numbers restart in every run, so citations are stripped from replayed answers.
 
 **Model calls.** Both the agent and `/v1/chat/completions` (`app/openai_api.py`) call models through `Completions` in `app/completions.py`, which handles the per-user 24-hour cache, usage events and cost. Its bookkeeping errors are logged and never fail a call. `cost_usd` is null when the price is unknown; keep it distinct from zero. Costs are fixed when recorded, so later price changes do not alter them. `/v1` authenticates with LogicaAI API keys, stored as SHA-256 hashes, and returns errors in OpenAI's format.
+
+**Reports.** `POST /threads/{id}/reports` copies the chat's questions, answers and sources into `reports.sections`; no model is called and no credit is spent. PDFs are not stored: `app/pdf.py` renders them from that copy on every download, with the bundled DejaVu fonts (no Chinese, Japanese, Korean or emoji glyphs).
 
 ## Testing
 

@@ -396,3 +396,17 @@ def test_cache_and_api_keys_are_hidden_from_clients(db):
 
     assert db.execute("select * from response_cache").fetchall() == []
     assert db.execute("select * from api_keys").fetchall() == []
+
+
+def test_reports_are_private_and_survive_thread_deletion(db):
+    me, other = new_user(db), new_user(db)
+    for user in (me, other):
+        db.execute(
+            "insert into reports (user_id, thread_id, title, sections) values (%s, %s, 't', '[]')",
+            [user, new_thread(db, user)],
+        )
+    db.execute("delete from threads")
+
+    act_as(db, me)
+
+    assert db.execute("select user_id, thread_id from reports").fetchall() == [(me, None)]

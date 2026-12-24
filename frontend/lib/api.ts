@@ -12,7 +12,14 @@ export type Provider = {
 
 export type Source = { id: number; title: string; url: string };
 
-export type Message = { id: string; role: "user" | "assistant"; content: string; sources: Source[] };
+export type Message = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  sources: Source[];
+  /** Web searches behind an answer. The count is null when a search failed. */
+  activity: { query: string; count: number | null }[];
+};
 
 export type Thread = { id: string; title: string; provider: string; model: string };
 
@@ -36,6 +43,10 @@ export type Price = {
 };
 
 export type ApiKey = { id: string; name: string; key_hint: string };
+
+export type Report = { id: string; thread_id: string | null; title: string; created_at: string };
+
+export type CreditChange = { id: string; delta: number; reason: string; created_at: string };
 
 export type RunEvent =
   | { type: "thinking"; step: number }
@@ -122,6 +133,24 @@ export async function* streamRun(threadId: string, content: string): AsyncGenera
     reader.releaseLock();
   }
   throw new ApiError(0, "The connection was lost. The answer will appear in this chat when it is ready.");
+}
+
+export function reportFileName(title: string): string {
+  // Keeps letters of every language and drops characters that file systems reject.
+  const name = title.replace(/[^\p{L}\p{M}\p{N}_-]+/gu, " ").trim().slice(0, 80).trim();
+  return `${name || "report"}.pdf`;
+}
+
+/** The PDF needs the session token, so it cannot be a plain link. */
+export async function downloadReport(report: Report): Promise<void> {
+  const response = await request(`/reports/${report.id}/pdf`);
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = reportFileName(report.title);
+  link.click();
+  // Revoking right away can cancel the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export function errorMessage(error: unknown): string {

@@ -32,7 +32,7 @@ const backend = (status: "active" | "inactive", credits: number) =>
 const backendDown = () => fetchBackendSession.mockResolvedValue({ status: "unavailable" });
 
 const app = async () => renderToStaticMarkup(await AppPage());
-const paywall = async (params: { test?: string; backend?: string; payment?: string } = {}) =>
+const paywall = async (params: { test?: string; backend?: string; payment?: string; buy?: string } = {}) =>
   renderToStaticMarkup(await PaywallPage({ searchParams: Promise.resolve(params) }));
 
 beforeEach(() => {
@@ -83,6 +83,13 @@ describe("/paywall", () => {
   it("sells more credits to unlocked users who ran out", async () => {
     backend("active", 0);
     expect(await paywall()).toContain("Redeem coupon");
+  });
+
+  it("lets users with credits buy more", async () => {
+    backend("active", 5);
+    const html = await paywall({ buy: "credits" });
+    expect(html).toContain("Card payment");
+    expect(html).not.toContain("Stripe test mode is active");
   });
 
   it("stays open for entitled users in Stripe test mode", async () => {

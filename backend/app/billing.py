@@ -22,6 +22,14 @@ class CheckoutSessionResponse(BaseModel):
     checkout_url: str
 
 
+@router.get("/history")
+async def credit_history(
+    user: AuthUser = Depends(get_current_user), repo: SupabaseRepository = Depends(repo_dep)
+) -> list[dict]:
+    """The latest credit changes, newest first."""
+    return await repo.list_credit_history(user.id)
+
+
 @router.post("/redeem-coupon")
 async def redeem_coupon(
     body: RedeemCouponRequest,

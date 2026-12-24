@@ -116,7 +116,10 @@ async def _run(
         saved = await repo.add_messages(
             user_id,
             thread["id"],
-            [{**question, "sources": []}, {"role": "assistant", "content": answer, "sources": sources}],
+            [
+                {**question, "sources": [], "activity": []},
+                {"role": "assistant", "content": answer, "sources": sources, "activity": run.activity},
+            ],
         )
         events.put_nowait({"type": "done", "messages": saved, "credits": credits})
     except ProviderError as exc:

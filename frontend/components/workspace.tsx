@@ -3,18 +3,22 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ApiKeySettings } from "@/components/api-key-settings";
+import { BillingStatus } from "@/components/billing-status";
 import { MessageList } from "@/components/message-list";
 import { PriceSettings } from "@/components/price-settings";
 import { ProviderSettings } from "@/components/provider-settings";
+import { ReportList } from "@/components/report-list";
 import { RunProgress } from "@/components/run-progress";
 import { UsageSummary } from "@/components/usage-summary";
 import {
   api,
   ApiError,
+  downloadReport,
   errorMessage,
   streamRun,
   type Message,
   type Provider,
+  type Report,
   type RunEvent,
   type Thread,
   type Usage,
@@ -33,7 +37,9 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
   const [usage, setUsage] = useState<Usage | null>(null);
   const [progress, setProgress] = useState<RunEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  const [view, setView] = useState<"chat" | "settings" | "reports">("chat");
+  const [filter, setFilter] = useState("");
+  const [creatingReport, setCreatingReport] = useState(false);
   const [loaded, setLoaded] = useState(false);
   // Lets slow responses check whether the user has moved to another chat.
   const activeRef = useRef<string | null>(null);
@@ -71,7 +77,7 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
     setMessages([]);
     setUsage(null);
     setError(null);
-    setShowSettings(false);
+    setView("chat");
   };
 
   const newChat = () => {
@@ -109,6 +115,31 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
       }
     } catch (cause) {
       setError(errorMessage(cause));
+    }
+  };
+
+  const renameThread = async (thread: Thread) => {
+    const title = window.prompt("Chat name", thread.title)?.trim().slice(0, 200);
+    if (!title || title === thread.title) {
+      return;
+    }
+    try {
+      await api(`/threads/${thread.id}`, "PATCH", { title });
+      setThreads((current) => current.map((item) => (item.id === thread.id ? { ...item, title } : item)));
+    } catch (cause) {
+      setError(errorMessage(cause));
+    }
+  };
+
+  const createReport = async (threadId: string) => {
+    setCreatingReport(true);
+    setError(null);
+    try {
+      await downloadReport(await api<Report>(`/threads/${threadId}/reports`, "POST"));
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setCreatingReport(false);
     }
   };
 
@@ -169,6 +200,8 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
   };
 
   const showPending = pending !== null && pending.threadId === activeId;
+  const visibleThreads = threads.filter((thread) => thread.title.toLowerCase().includes(filter.trim().toLowerCase()));
+  const activeTitle = threads.find((thread) => thread.id === activeId)?.title;
 
   return (
     <main className="grid min-h-screen bg-paper lg:h-screen lg:grid-cols-[280px_1fr]">
@@ -180,9 +213,22 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
         >
           New chat
         </button>
-        <nav aria-label="Chats" className="mt-6 max-h-60 flex-1 overflow-y-auto lg:max-h-none">
+        {threads.length > 0 ? (
+          <input
+            type="search"
+            aria-label="Filter chats"
+            placeholder="Filter chats"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            className="mt-6 w-full border border-line px-3 py-2 text-sm outline-none focus:border-ink"
+          />
+        ) : null}
+        <nav aria-label="Chats" className="mt-3 max-h-60 flex-1 overflow-y-auto lg:max-h-none">
+          {threads.length > 0 && visibleThreads.length === 0 ? (
+            <p className="px-3 py-2 text-sm text-ink/60">No matching chats</p>
+          ) : null}
           <ul className="grid gap-1">
-            {threads.map((thread) => (
+            {visibleThreads.map((thread) => (
               <li key={thread.id} className={`flex ${thread.id === activeId ? "bg-paper" : ""}`}>
                 <button
                   onClick={() => openThread(thread)}
@@ -192,9 +238,18 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
                   {thread.title}
                 </button>
                 <button
+                  onClick={() => renameThread(thread)}
+                  aria-label={`Rename ${thread.title}`}
+                  className="px-1 text-ink/50 hover:text-ink"
+                >
+                  <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor">
+                    <path d="M3 13l1-3.5L11 2.5l2.5 2.5-7 7L3 13z" />
+                  </svg>
+                </button>
+                <button
                   onClick={() => deleteThread(thread)}
                   aria-label={`Delete ${thread.title}`}
-                  className="px-3 text-ink/50 hover:text-signal"
+                  className="px-2 text-ink/50 hover:text-signal"
                 >
                   ×
                 </button>
@@ -202,33 +257,54 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
             ))}
           </ul>
         </nav>
-        <button
-          onClick={() => setShowSettings((show) => !show)}
-          className="mt-4 border border-line px-4 py-2 text-left text-sm text-ink"
-        >
-          {showSettings ? "Back to chat" : "Settings"}
-        </button>
+        <div className="mt-4 grid gap-2">
+          {(["reports", "settings"] as const).map((name) => (
+            <button
+              key={name}
+              onClick={() => setView(view === name ? "chat" : name)}
+              className="border border-line px-4 py-2 text-left text-sm text-ink"
+            >
+              {view === name ? "Back to chat" : name === "reports" ? "Reports" : "Settings"}
+            </button>
+          ))}
+        </div>
       </aside>
 
       <section className="flex min-h-0 min-w-0 flex-col p-6">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
-          <div>
-            <h1 className="text-2xl font-semibold text-ink">Research workspace</h1>
-            {usage && !showSettings ? <UsageSummary usage={usage} /> : null}
+          <div className="min-w-0">
+            <h1 className="truncate text-2xl font-semibold text-ink">
+              {(view === "chat" && activeTitle) || "Research workspace"}
+            </h1>
+            {usage && view === "chat" ? <UsageSummary usage={usage} /> : null}
           </div>
-          <p className="text-sm text-ink/60">
-            Credits: {credits}
-            {credits === 0 ? (
-              <Link href="/paywall" className="ml-3 text-signal underline">
-                Get more credits
-              </Link>
+          <div className="flex items-center gap-4 text-sm text-ink/60">
+            {view === "chat" && activeId && messages.length > 0 ? (
+              <button
+                disabled={creatingReport}
+                onClick={() => createReport(activeId)}
+                className="border border-line bg-white px-3 py-2 text-ink disabled:opacity-60"
+              >
+                {creatingReport ? "Creating report..." : "Create PDF report"}
+              </button>
             ) : null}
-          </p>
+            <p>
+              Credits: {credits}
+              {credits <= 1 ? (
+                <Link href="/paywall?buy=credits" className="ml-3 text-signal underline">
+                  Get more credits
+                </Link>
+              ) : null}
+            </p>
+          </div>
         </header>
 
         <div className="flex-1 overflow-y-auto py-6">
-          {showSettings ? (
+          {view === "reports" ? (
+            <ReportList />
+          ) : view === "settings" ? (
             <div className="grid gap-10">
+              <BillingStatus credits={credits} />
               <ProviderSettings providers={providers} onChange={loadProviders} />
               <PriceSettings providers={providers} />
               <ApiKeySettings />
@@ -250,7 +326,7 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
                   {loaded && configured.length === 0 ? (
                     <p className="mt-3 leading-7 text-ink/65">
                       First add an API key for a model provider.{" "}
-                      <button className="underline" onClick={() => setShowSettings(true)}>
+                      <button className="underline" onClick={() => setView("settings")}>
                         Open settings
                       </button>
                     </p>
@@ -269,7 +345,7 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
           </p>
         ) : null}
 
-        {showSettings ? null : (
+        {view !== "chat" ? null : (
           <form
             className="mx-auto w-full max-w-3xl border border-line bg-white p-3"
             onSubmit={(event) => {

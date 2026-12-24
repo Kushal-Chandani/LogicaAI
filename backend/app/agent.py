@@ -53,6 +53,8 @@ class AgentRun:
     model: str
     searches: int = 0
     tokens: int = 0
+    # The searches so far, stored with the answer.
+    activity: list[dict[str, Any]] = field(default_factory=list)
     # Every result seen in this run, by URL.
     found: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -120,6 +122,7 @@ class AgentRun:
         try:
             results = await self.search(query)
         except SearchError:
+            self.activity.append({"query": query, "count": None})
             self.emit({"type": "search_failed", "query": query})
             return "Error: the search failed"
 
@@ -129,6 +132,7 @@ class AgentRun:
                 result["url"], {"id": len(self.found) + 1, "title": result["title"], "url": result["url"]}
             )
             numbered.append({**source, "snippet": result["snippet"]})
+        self.activity.append({"query": query, "count": len(numbered)})
         self.emit({"type": "results", "query": query, "count": len(numbered)})
         return json.dumps(numbered, ensure_ascii=False) if numbered else "No results"
 

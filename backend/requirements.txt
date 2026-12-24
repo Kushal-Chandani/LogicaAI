@@ -6,3 +6,4 @@ stripe==12.3.0
 pytest==8.4.1
 pytest-asyncio==1.1.0
 cryptography==51.0.1
+fpdf2==2.9.0

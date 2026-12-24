@@ -100,6 +100,38 @@ class SupabaseRepository:
     async def add_usage(self, event: dict[str, Any]) -> None:
         await self._rest("POST", "usage_events", json=event)
 
+    async def list_credit_history(self, user_id: str) -> list[dict[str, Any]]:
+        params = {
+            "user_id": f"eq.{user_id}",
+            "select": "id,delta,reason,created_at",
+            "order": "created_at.desc",
+            "limit": "50",
+        }
+        return await self._rest("GET", "credit_ledger", params)
+
+    async def create_report(
+        self, user_id: str, thread_id: str, title: str, sections: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        row = {"user_id": user_id, "thread_id": thread_id, "title": title, "sections": sections}
+        return (await self._rest("POST", "reports", {"select": "id,thread_id,title,created_at"}, row))[0]
+
+    async def list_reports(self, user_id: str) -> list[dict[str, Any]]:
+        params = {
+            "user_id": f"eq.{user_id}",
+            "select": "id,thread_id,title,created_at",
+            "order": "created_at.desc",
+            "limit": "200",
+        }
+        return await self._rest("GET", "reports", params)
+
+    async def get_report(self, user_id: str, report_id: str) -> dict[str, Any] | None:
+        rows = await self._rest("GET", "reports", {"user_id": f"eq.{user_id}", "id": f"eq.{report_id}"})
+        return rows[0] if rows else None
+
+    async def delete_report(self, user_id: str, report_id: str) -> None:
+        params = {"user_id": f"eq.{user_id}", "id": f"eq.{report_id}", "select": "id"}
+        await self._rest("DELETE", "reports", params)
+
     async def usage_summary(self, user_id: str, thread_id: str | None = None) -> dict[str, Any]:
         return await self._rpc("usage_summary", {"p_user_id": user_id, "p_thread_id": thread_id})
 

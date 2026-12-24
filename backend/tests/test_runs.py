@@ -80,6 +80,7 @@ def test_agent_searches_and_stores_only_cited_sources(user_client, thread, model
     assert result[1]["query"] == "moon"
     question, answer = result[-1]["messages"]
     assert question["sources"] == []
+    assert answer["activity"] == [{"query": "moon", "count": 1}, {"query": "sun", "count": 2}]
     assert answer["sources"] == [{"id": 2, "title": "Sun", "url": "https://sun.example"}]
 
     call, first, second = model.bodies()[1]["messages"][-3:]
@@ -98,6 +99,8 @@ def test_tool_problems_are_reported_to_the_model(user_client, thread, model, web
     result = events(ask(user_client, thread))
 
     assert "search_failed" in [e["type"] for e in result]
+    activity = result[-1]["messages"][1]["activity"]
+    assert activity == [{"query": "broken", "count": None}, {"query": "nothing", "count": 0}]
     contents = [m["content"] for m in model.bodies()[1]["messages"][-3:]]
     assert contents == [
         "Error: the search failed", 'Error: call web_search with {"query": "..."}', "No results",

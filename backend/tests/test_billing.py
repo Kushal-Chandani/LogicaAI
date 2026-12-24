@@ -71,6 +71,14 @@ def test_billing_requires_login(client, path):
     assert client.post(path, json={"code": "SID_DRDROID"}).status_code == 401
 
 
+def test_credit_history(client, user_client):
+    assert user_client.get("/billing/history").json()[0]["reason"] == "coupon"
+
+
+def test_credit_history_requires_login(client):
+    assert client.get("/billing/history").status_code == 401
+
+
 def test_create_checkout_session(user_client, repo, monkeypatch):
     calls = []
 

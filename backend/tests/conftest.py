@@ -46,6 +46,8 @@ class FakeRepo:
         self.cache = {}
         self.prices = {}
         self.api_keys = {}
+        self.reports = {}
+        self.ledger = [{"id": "l1", "delta": 5, "reason": "coupon", "created_at": "2026-01-01T00:00:00+00:00"}]
 
     async def sync_profile(self, user_id, email):
         self.synced.append((user_id, email))
@@ -75,6 +77,36 @@ class FakeRepo:
 
     async def add_usage(self, event):
         self.usage.append(event)
+
+    async def list_credit_history(self, user_id):
+        return self.ledger
+
+    async def create_report(self, user_id, thread_id, title, sections):
+        row = {
+            "id": str(uuid4()),
+            "user_id": user_id,
+            "thread_id": thread_id,
+            "title": title,
+            "sections": sections,
+            "created_at": "2026-12-24T12:00:00+00:00",
+        }
+        self.reports[row["id"]] = row
+        return self._report_metadata(row)
+
+    @staticmethod
+    def _report_metadata(row):
+        return {name: row[name] for name in ("id", "thread_id", "title", "created_at")}
+
+    async def list_reports(self, user_id):
+        return [self._report_metadata(row) for row in self.reports.values() if row["user_id"] == user_id]
+
+    async def get_report(self, user_id, report_id):
+        row = self.reports.get(report_id)
+        return row if row and row["user_id"] == user_id else None
+
+    async def delete_report(self, user_id, report_id):
+        if await self.get_report(user_id, report_id):
+            del self.reports[report_id]
 
     async def usage_summary(self, user_id, thread_id=None):
         return {"user_id": user_id, "thread_id": thread_id}

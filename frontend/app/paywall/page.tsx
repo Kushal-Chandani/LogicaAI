@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 export default async function PaywallPage({
   searchParams,
 }: {
-  searchParams: Promise<{ test?: string; backend?: string; payment?: string }>;
+  searchParams: Promise<{ test?: string; backend?: string; payment?: string; buy?: string }>;
 }) {
   const params = await searchParams;
   const forcePaywall = params.test === "stripe";
@@ -25,7 +25,8 @@ export default async function PaywallPage({
   if (
     backendSession.status === "ok" &&
     hasCredits(backendSession.data.entitlement) &&
-    !forcePaywall
+    !forcePaywall &&
+    !params.buy
   ) {
     redirect("/app");
   }
