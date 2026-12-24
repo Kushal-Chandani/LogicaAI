@@ -1,9 +1,9 @@
 from typing import Any
 
 import httpx
-from fastapi import HTTPException, status
+from fastapi import Depends, HTTPException, status
 
-from app.config import Settings
+from app.config import Settings, get_settings
 
 
 class SupabaseRepository:
@@ -69,5 +69,5 @@ class SupabaseRepository:
         return response.json()
 
 
-def get_repository(settings: Settings) -> SupabaseRepository:
+def repo_dep(settings: Settings = Depends(get_settings)) -> SupabaseRepository:
     return SupabaseRepository(settings)

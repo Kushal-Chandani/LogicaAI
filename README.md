@@ -4,7 +4,7 @@ LogicaAI is an AI-powered deep research platform that will combine agentic reaso
 
 ## Current Status
 
-Phase 1 is complete and locally verified.
+Phase 1 is complete and covered by automated tests.
 
 Implemented:
 
@@ -16,16 +16,20 @@ Implemented:
 - Coupon unlock using `SID_DRDROID`.
 - Stripe Checkout test payment flow for `$5`.
 - Stripe webhook handling at both `/billing/webhook` and `/api/webhooks/stripe`.
+- Processing state on the paywall while a payment is being confirmed.
 - Credit grant flow where coupon or successful payment gives `5` credits.
 - Supabase migration for profiles, entitlements, coupons, coupon redemptions, payments, and credit ledger.
 - Local CORS support for `localhost:3000` and `127.0.0.1:3000`.
 - Defensive frontend handling when the backend is temporarily unavailable.
 
-Verified:
+Verified by automated checks:
 
-- Backend tests pass with `pytest`.
-- Frontend tests pass with `vitest`.
-- Frontend production build passes with `next build`.
+- Backend: auth, billing, signed Stripe webhooks and the Supabase repository layer, with external services faked.
+- Database: both migrations on a real Postgres, covering coupon and payment idempotency, row-level security and function permissions.
+- Frontend: route protection, page redirects, OAuth callback, login and paywall components.
+- Lint, type check and production build.
+
+Real GitHub/Google login and a real Stripe checkout are not automated. Check them with the review flow below.
 
 ## Local Development
 
@@ -44,6 +48,23 @@ cd frontend
 npm install
 npm run dev
 ```
+
+Tests:
+
+```powershell
+cd backend
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+```powershell
+cd frontend
+npm test
+npm run lint
+npx tsc --noEmit
+```
+
+The database tests start a Postgres container and are skipped when Docker is not running.
 
 Open:
 
@@ -90,7 +111,7 @@ stripe listen --forward-to localhost:8000/api/webhooks/stripe
 
 ## Phase 1 Review Flow
 
-1. Run the Supabase migration in `backend/supabase/migrations/0001_phase1_auth_billing.sql`.
+1. Run the Supabase migrations in `backend/supabase/migrations/` in order. `0002_restrict_rpc_execute.sql` is required: without it, anyone with the public anon key can grant themselves credits.
 2. Start the backend and frontend.
 3. Sign in with GitHub or Google.
 4. Confirm the user lands on `/paywall`.
@@ -115,6 +136,7 @@ http://localhost:3000/paywall?test=stripe
 - Add backend APIs for conversation threads and messages.
 - Add encrypted user API key storage.
 - Support OpenAI-compatible providers including custom endpoint, Groq, OpenRouter, and NVIDIA NIM.
+- Validate custom endpoint URLs so users cannot make the server call internal addresses.
 - Preserve context within each thread by replaying stored messages.
 - Add tests for thread ownership, message persistence, provider validation, and encrypted key storage.
 
@@ -125,14 +147,16 @@ http://localhost:3000/paywall?test=stripe
 - Stream intermediate agent steps to the frontend.
 - Capture sources used in answers.
 - Enforce auth and entitlement checks before agent execution.
+- Limit steps, run time and cost per agent run.
+- Decide what a credit buys and spend it with an atomic database function. Credits are currently granted but never spent.
+- Record input, output, and cache tokens from the first model call.
 
 ### Phase 4: Usage, Cost, and Cache
 
-- Track input, output, and cache tokens per model call.
-- Compute chat cost based on the selected provider/model pricing.
+- Compute chat cost from the recorded tokens, based on the selected provider/model pricing.
 - Add per-chat usage and cost stats.
-- Add exact-request caching for repeated OpenAI-compatible calls.
-- Add a LogicaAI OpenAI-compatible endpoint at `/v1/chat/completions`.
+- Add exact-request caching for repeated OpenAI-compatible calls, scoped per user.
+- Add a LogicaAI OpenAI-compatible endpoint at `/v1/chat/completions`, authenticated with LogicaAI API keys because Supabase tokens expire quickly.
 
 ### Phase 5: PDF Reports and Polish
 

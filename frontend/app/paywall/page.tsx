@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { PaymentStatus } from "@/components/payment-status";
 import { PaywallActions } from "@/components/paywall-actions";
 import { fetchBackendSession, hasActiveEntitlement } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
@@ -6,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 export default async function PaywallPage({
   searchParams,
 }: {
-  searchParams: Promise<{ test?: string; backend?: string }>;
+  searchParams: Promise<{ test?: string; backend?: string; payment?: string }>;
 }) {
   const params = await searchParams;
   const forcePaywall = params.test === "stripe";
@@ -46,6 +47,12 @@ export default async function PaywallPage({
         {backendWasUnavailable || backendSession.status === "unavailable" ? (
           <p className="mt-4 border border-signal bg-paper px-4 py-3 text-sm text-signal">
             Backend is not reachable. Start FastAPI on port 8000, then refresh this page.
+          </p>
+        ) : null}
+        {params.payment === "success" ? <PaymentStatus /> : null}
+        {params.payment === "cancelled" ? (
+          <p className="mt-4 border border-line bg-paper px-4 py-3 text-sm text-ink/70">
+            Payment was cancelled. You have not been charged.
           </p>
         ) : null}
         <PaywallActions accessToken={session.access_token} />
