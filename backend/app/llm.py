@@ -62,3 +62,22 @@ def _error_detail(data: Any) -> str:
     error = data.get("error") if isinstance(data, dict) else None
     message = error.get("message") if isinstance(error, dict) else error
     return f": {message[:300]}" if isinstance(message, str) else ""
+
+
+def token_usage(completion: dict[str, Any]) -> dict[str, int]:
+    """Token counts of a completion. Providers may leave out any of them."""
+    usage = completion.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    details = usage.get("prompt_tokens_details")
+    details = details if isinstance(details, dict) else {}
+
+    def count(value: Any) -> int:
+        return min(max(value, 0), 2**31 - 1) if isinstance(value, int) else 0
+
+    input_tokens = count(usage.get("prompt_tokens"))
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": count(usage.get("completion_tokens")),
+        # Cached tokens are part of the input tokens.
+        "cached_tokens": min(count(details.get("cached_tokens")), input_tokens),
+    }

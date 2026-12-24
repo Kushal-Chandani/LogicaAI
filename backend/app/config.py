@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     logicaai_initial_credits: int = Field(default=5, ge=1)
     logicaai_encryption_key: str = Field(repr=False)
 
+    brave_api_key: str | None = Field(default=None, repr=False)
+
     @field_validator("logicaai_encryption_key")
     @classmethod
     def check_encryption_key(cls, value: str) -> str:

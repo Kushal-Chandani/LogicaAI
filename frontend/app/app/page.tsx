@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { Workspace } from "@/components/workspace";
-import { fetchBackendSession, hasActiveEntitlement } from "@/lib/session";
+import { fetchBackendSession, isUnlocked } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function AppPage() {
@@ -18,7 +18,7 @@ export default async function AppPage() {
     redirect("/paywall?backend=unavailable");
   }
 
-  if (!hasActiveEntitlement(backendSession.data.entitlement)) {
+  if (!isUnlocked(backendSession.data.entitlement)) {
     redirect("/paywall");
   }
 

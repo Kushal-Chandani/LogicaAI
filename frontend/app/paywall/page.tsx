@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { PaymentStatus } from "@/components/payment-status";
 import { PaywallActions } from "@/components/paywall-actions";
-import { fetchBackendSession, hasActiveEntitlement } from "@/lib/session";
+import { fetchBackendSession, hasCredits } from "@/lib/session";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function PaywallPage({
@@ -24,7 +24,7 @@ export default async function PaywallPage({
   const backendSession = await fetchBackendSession(session.access_token);
   if (
     backendSession.status === "ok" &&
-    hasActiveEntitlement(backendSession.data.entitlement) &&
+    hasCredits(backendSession.data.entitlement) &&
     !forcePaywall
   ) {
     redirect("/app");

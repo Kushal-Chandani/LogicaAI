@@ -29,6 +29,11 @@ export async function fetchBackendSession(accessToken: string): Promise<BackendS
   }
 }
 
-export function hasActiveEntitlement(entitlement: Entitlement): boolean {
-  return entitlement.status === "active" && entitlement.credits > 0;
+/** The account was unlocked once. It can still open the workspace when its credits run out. */
+export function isUnlocked(entitlement: Entitlement): boolean {
+  return entitlement.status === "active";
+}
+
+export function hasCredits(entitlement: Entitlement): boolean {
+  return isUnlocked(entitlement) && entitlement.credits > 0;
 }

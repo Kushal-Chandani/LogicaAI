@@ -13,6 +13,21 @@ export function MessageList({ messages }: { messages: Message[] }) {
           }
         >
           <p className="whitespace-pre-wrap break-words leading-7">{message.content}</p>
+          {message.sources.length > 0 ? (
+            <div className="mt-4 border-t border-line pt-3 text-sm">
+              <h3 className="font-semibold">Sources</h3>
+              <ul className="mt-1 grid gap-1">
+                {message.sources.map((source) => (
+                  <li key={source.id} className="truncate">
+                    [{source.id}]{" "}
+                    <a href={source.url} target="_blank" rel="noopener noreferrer" className="text-pine underline">
+                      {source.title}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </li>
       ))}
     </ol>

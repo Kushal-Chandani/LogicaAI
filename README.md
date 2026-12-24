@@ -4,7 +4,7 @@ LogicaAI is an AI-powered deep research platform that will combine agentic reaso
 
 ## Current Status
 
-Phases 1 and 2 are complete and covered by automated tests.
+Phases 1 to 3 are complete and covered by automated tests.
 
 Implemented:
 
@@ -29,10 +29,18 @@ Phase 2, chat threads and provider keys:
 - Each thread replays its stored messages to the model, so follow-up questions keep their context.
 - Custom endpoints must be public HTTPS addresses. The backend checks the address on every connection.
 
+Phase 3, deep research agent:
+
+- The agent searches the web with Brave Search until it can answer. Without `BRAVE_API_KEY` it answers from the model's own knowledge.
+- Steps stream to the workspace while it works, and answers link the sources they cite.
+- One question costs one credit. A failed run is refunded, unless it had already searched the web.
+- Each run is limited to 8 model calls, 12 searches, 5 minutes, and about 200,000 tokens.
+- Input, output, and cached tokens are recorded for every model call.
+
 Verified by automated checks:
 
-- Backend: auth, billing, signed Stripe webhooks, threads, provider keys, blocked internal addresses and the Supabase repository layer, with external services faked.
-- Database: all migrations on a real Postgres, covering coupon and payment idempotency, row-level security and function permissions.
+- Backend: auth, billing, signed Stripe webhooks, threads, agent runs and their limits, provider keys, blocked internal addresses and the Supabase repository layer, with external services faked.
+- Database: all migrations on a real Postgres, covering coupon and payment idempotency, credit spending and refunds, row-level security and function permissions.
 - Frontend: route protection, page redirects, OAuth callback, login, paywall and workspace components.
 - Lint, type check and production build.
 
@@ -111,6 +119,7 @@ https://<your-supabase-project>.supabase.co/auth/v1/callback
 
 - Stripe test-mode account with a `$5` price.
 - Stripe webhook secret configured in `backend/.env`.
+- Optional: a Brave Search API key, for web search.
 
 For local Stripe webhook testing:
 
@@ -139,17 +148,6 @@ http://localhost:3000/paywall?test=stripe
 
 ## Coming Next
 
-### Phase 3: Deep Research Agent Loop
-
-- Add an agent loop that can plan, call tools, inspect results, and continue until a final answer is ready.
-- Add web search as the first tool, using Brave Search or another configured search provider.
-- Stream intermediate agent steps to the frontend.
-- Capture sources used in answers.
-- Enforce auth and entitlement checks before agent execution.
-- Limit steps, run time and cost per agent run.
-- Decide what a credit buys and spend it with an atomic database function. Credits are currently granted but never spent.
-- Record input, output, and cache tokens from the first model call.
-
 ### Phase 4: Usage, Cost, and Cache
 
 - Compute chat cost from the recorded tokens, based on the selected provider/model pricing.
@@ -167,5 +165,5 @@ http://localhost:3000/paywall?test=stripe
 ## Notes
 
 - `.env` files are intentionally ignored and should not be committed.
-- Phase 1 treats credits as access credits. Provider usage cost tracking starts in Phase 4.
+- Credits pay for research runs. Model usage is billed by the provider to the user's own API key.
 - Chrome extensions can cause React hydration warnings during local development if they inject attributes into the page.

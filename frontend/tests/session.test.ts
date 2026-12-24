@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchBackendSession, hasActiveEntitlement } from "@/lib/session";
+import { fetchBackendSession, hasCredits, isUnlocked } from "@/lib/session";
 
 const data = {
   user: { id: "user-1", email: "a@example.com" },
@@ -35,14 +35,16 @@ describe("fetchBackendSession", () => {
   });
 });
 
-describe("hasActiveEntitlement", () => {
+describe("entitlement", () => {
   it.each([
-    ["active", 5, true],
-    ["active", 0, false],
-    ["inactive", 5, false],
-    ["inactive", 0, false],
-  ] as const)("%s with %i credits is %s", (status, credits, expected) => {
-    expect(hasActiveEntitlement({ user_id: "user-1", status, credits })).toBe(expected);
+    ["active", 5, true, true],
+    ["active", 0, true, false],
+    ["inactive", 5, false, false],
+    ["inactive", 0, false, false],
+  ] as const)("%s with %i credits: unlocked %s, has credits %s", (status, credits, unlocked, usable) => {
+    const entitlement = { user_id: "user-1", status, credits };
+    expect(isUnlocked(entitlement)).toBe(unlocked);
+    expect(hasCredits(entitlement)).toBe(usable);
   });
 });
 

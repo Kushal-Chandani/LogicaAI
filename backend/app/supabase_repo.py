@@ -4,6 +4,7 @@ import httpx
 from fastapi import Depends, HTTPException, status
 
 from app.config import Settings, get_settings
+from app.net import tls_context
 
 
 class SupabaseRepository:
@@ -16,7 +17,7 @@ class SupabaseRepository:
         }
 
     async def _rpc(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with httpx.AsyncClient(timeout=15, verify=tls_context()) as client:
             response = await client.post(
                 f"{self.settings.supabase_url}/rest/v1/rpc/{name}",
                 headers=self.headers,
@@ -56,7 +57,7 @@ class SupabaseRepository:
         )
 
     async def get_entitlement(self, user_id: str) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(timeout=10, verify=tls_context()) as client:
             response = await client.get(
                 f"{self.settings.supabase_url}/rest/v1/entitlements",
                 headers={**self.headers, "Accept": "application/vnd.pgrst.object+json"},
@@ -77,7 +78,7 @@ class SupabaseRepository:
         prefer: str = "return=representation",
     ) -> list[dict[str, Any]]:
         """Call a table directly. The service role bypasses RLS: always filter by user_id."""
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with httpx.AsyncClient(timeout=15, verify=tls_context()) as client:
             response = await client.request(
                 method,
                 f"{self.settings.supabase_url}/rest/v1/{table}",
@@ -88,6 +89,15 @@ class SupabaseRepository:
         if response.status_code >= 400:
             raise HTTPException(status_code=response.status_code, detail=response.text)
         return response.json()
+
+    async def spend_credit(self, user_id: str, run_id: str) -> dict[str, Any]:
+        return await self._rpc("spend_credit", {"p_user_id": user_id, "p_run_id": run_id})
+
+    async def refund_credit(self, user_id: str, run_id: str) -> dict[str, Any]:
+        return await self._rpc("refund_credit", {"p_user_id": user_id, "p_run_id": run_id})
+
+    async def add_usage(self, event: dict[str, Any]) -> None:
+        await self._rest("POST", "usage_events", json=event)
 
     async def list_provider_keys(self, user_id: str) -> list[dict[str, Any]]:
         return await self._rest(

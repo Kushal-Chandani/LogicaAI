@@ -5,6 +5,7 @@ from app.auth import AuthUser, get_current_user
 from app.billing import router as billing_router, stripe_webhook_alias
 from app.config import get_settings
 from app.providers import router as providers_router
+from app.runs import router as runs_router
 from app.supabase_repo import SupabaseRepository, repo_dep
 from app.threads import router as threads_router
 
@@ -37,6 +38,7 @@ def create_app() -> FastAPI:
     app.include_router(billing_router)
     app.include_router(providers_router)
     app.include_router(threads_router)
+    app.include_router(runs_router)
     app.add_api_route("/api/webhooks/stripe", stripe_webhook_alias, methods=["POST"], tags=["billing"])
     return app
 

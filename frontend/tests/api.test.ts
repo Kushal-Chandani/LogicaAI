@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api, ApiError, errorMessage } from "@/lib/api";
+import { api, ApiError, errorMessage, streamRun, type RunEvent } from "@/lib/api";
 
 const { getSession } = vi.hoisted(() => ({ getSession: vi.fn() }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth: { getSession } }) }));
@@ -48,4 +48,40 @@ it("reports an unreachable backend and an expired session", async () => {
 it("hides unexpected errors from the user", () => {
   expect(errorMessage(new ApiError(400, "Shown"))).toBe("Shown");
   expect(errorMessage(new Error("internal"))).toBe("Something went wrong.");
+});
+
+const stream = (...chunks: string[]) =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        chunks.forEach((chunk) => controller.enqueue(new TextEncoder().encode(chunk)));
+        controller.close();
+      },
+    }),
+  );
+const collect = async (events: RunEvent[]) => {
+  for await (const event of streamRun("t1", "Hi")) {
+    events.push(event);
+  }
+};
+
+it("reads run events that are split across chunks", async () => {
+  fetchMock.mockResolvedValue(
+    stream('data: {"type":"thin', 'king","step":1}\n', '\n: ping\n\ndata: {"type":"error","message":"x","credits":1}\n\n'),
+  );
+  const events: RunEvent[] = [];
+  await collect(events);
+
+  expect(events).toEqual([
+    { type: "thinking", step: 1 },
+    { type: "error", message: "x", credits: 1 },
+  ]);
+});
+
+it("explains a run that is cut off", async () => {
+  fetchMock.mockResolvedValue(stream('data: {"type":"thinking","step":1}\n\n'));
+  const events: RunEvent[] = [];
+
+  await expect(collect(events)).rejects.toThrow("The connection was lost");
+  expect(events).toHaveLength(1);
 });

@@ -2,10 +2,14 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workspace } from "@/components/workspace";
-import { ApiError } from "@/lib/api";
+import { ApiError, type RunEvent } from "@/lib/api";
 
-const { api } = vi.hoisted(() => ({ api: vi.fn() }));
-vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), api }));
+const { api, streamRun } = vi.hoisted(() => ({ api: vi.fn(), streamRun: vi.fn() }));
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api,
+  streamRun,
+}));
 
 const provider = (id: string, name: string, model: string | null) => ({
   id,
@@ -20,8 +24,8 @@ const threads = [
   { id: "t2", title: "Second chat", provider: "openrouter", model: "gpt" },
 ];
 const messages = (text: string) => [
-  { id: `${text}-1`, role: "user", content: `${text} question` },
-  { id: `${text}-2`, role: "assistant", content: `${text} answer` },
+  { id: `${text}-1`, role: "user", content: `${text} question`, sources: [] },
+  { id: `${text}-2`, role: "assistant", content: `${text} answer`, sources: [{ id: 1, title: `${text} source`, url: "https://a.example" }] },
 ];
 
 type Handler = (body?: unknown) => unknown;
@@ -34,6 +38,7 @@ beforeEach(() => {
     "GET /threads/t1": () => ({ ...threads[0], messages: messages("one") }),
     "GET /threads/t2": () => ({ ...threads[1], messages: messages("two") }),
   };
+  streamRun.mockReset();
   api.mockReset();
   api.mockImplementation(async (path: string, method = "GET", body?: unknown) => {
     const handler = routes[`${method} ${path}`];
@@ -44,6 +49,12 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+
+const done = (text: string, credits = 4) => ({ type: "done", messages: messages(text), credits }) as RunEvent;
+const answers = (...events: RunEvent[]) =>
+  streamRun.mockImplementation(async function* () {
+    yield* events;
+  });
 
 const open = async (title: string) => fireEvent.click(await screen.findByText(title));
 const ask = async (text: string) => {
@@ -67,19 +78,20 @@ describe("Workspace", () => {
   it("creates a thread with the first message", async () => {
     const created = { id: "t3", title: "Why?", provider: "groq", model: "llama" };
     routes["POST /threads"] = () => created;
-    routes["POST /threads/t3/messages"] = () => messages("new");
+    answers(done("new"));
     render(<Workspace credits={5} />);
     await ask("Why?");
 
     expect(await screen.findByText("new answer")).toBeTruthy();
     expect(calls("POST", "/threads")).toEqual([{ title: "Why?", provider: "groq", model: "llama" }]);
-    expect(calls("POST", "/threads/t3/messages")).toEqual([{ content: "Why?" }]);
+    expect(streamRun).toHaveBeenCalledWith("t3", "Why?");
+    expect(screen.getByText(/Credits: 4/)).toBeTruthy();
     expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("");
   });
 
   it("saves a changed model before sending", async () => {
     routes["PATCH /threads/t1"] = () => threads[0];
-    routes["POST /threads/t1/messages"] = () => messages("next");
+    answers(done("next"));
     render(<Workspace credits={5} />);
     await open("First chat");
     await screen.findByText("one answer");
@@ -92,20 +104,78 @@ describe("Workspace", () => {
   });
 
   it("shows an error and gives the message back", async () => {
-    routes["POST /threads/t1/messages"] = () => {
-      throw new ApiError(502, "The model provider returned an error (401)");
-    };
+    answers({ type: "error", message: "The model provider returned an error (401)", credits: 3 });
     render(<Workspace credits={5} />);
     await open("First chat");
     await ask("More");
 
     expect((await screen.findByRole("alert")).textContent).toContain("returned an error (401)");
     expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("More");
+    expect(screen.getByText(/Credits: 3/)).toBeTruthy();
+  });
+
+  it("accepts the next question while the thread list is still reloading", async () => {
+    answers(done("next"));
+    render(<Workspace credits={5} />);
+    await open("First chat");
+    await screen.findByText("one answer");
+    routes["GET /threads"] = () => new Promise(() => {});
+    await ask("More");
+    await screen.findByText("next answer");
+
+    expect(screen.queryByText("Thinking...")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Again" } });
+    expect((screen.getByText("Send") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows live progress and links the sources", async () => {
+    let finish: () => void = () => {};
+    streamRun.mockImplementation(async function* () {
+      yield { type: "thinking", step: 1 };
+      yield { type: "search", query: "moon" };
+      yield { type: "results", query: "moon", count: 6 };
+      await new Promise<void>((resolve) => (finish = resolve));
+      yield done("live");
+    });
+    render(<Workspace credits={5} />);
+    await open("First chat");
+    await ask("More");
+
+    expect(await screen.findByText("Searched for “moon”: 6 results")).toBeTruthy();
+    finish();
+    const link = (await screen.findByText("live source")) as HTMLAnchorElement;
+    expect(link.href).toBe("https://a.example/");
+    expect(link.rel).toContain("noopener");
+    expect(screen.queryByText(/Searched for/)).toBeNull();
+  });
+
+  it("shows why a request was refused", async () => {
+    streamRun.mockImplementation(async function* () {
+      throw new ApiError(409, "Still working");
+    });
+    render(<Workspace credits={5} />);
+    await open("First chat");
+    await ask("More");
+
+    expect((await screen.findByRole("alert")).textContent).toBe("Still working");
+  });
+
+  it("offers more credits instead of sending when none are left", async () => {
+    render(<Workspace credits={0} />);
+    await ask("More");
+
+    expect((screen.getByText("Get more credits") as HTMLAnchorElement).getAttribute("href")).toBe("/paywall");
+    expect((screen.getByText("Send") as HTMLButtonElement).disabled).toBe(true);
+    expect(api).not.toHaveBeenCalledWith("/threads", "POST", expect.anything());
   });
 
   it("does not show an answer in the wrong chat", async () => {
-    let answer: (value: unknown) => void = () => {};
-    routes["POST /threads/t1/messages"] = () => new Promise((resolve) => (answer = resolve));
+    let answer: () => void = () => {};
+    streamRun.mockImplementation(async function* () {
+      yield { type: "thinking", step: 1 };
+      await new Promise<void>((resolve) => (answer = resolve));
+      yield done("late");
+    });
     render(<Workspace credits={5} />);
     await open("First chat");
     await ask("More");
@@ -114,7 +184,7 @@ describe("Workspace", () => {
     await open("Second chat");
     await screen.findByText("two answer");
     expect(screen.queryByText("Thinking...")).toBeNull();
-    answer(messages("late"));
+    answer();
     await waitFor(() => expect(calls("GET", "/threads")).toHaveLength(2));
 
     expect(screen.queryByText("late answer")).toBeNull();

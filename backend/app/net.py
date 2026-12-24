@@ -1,14 +1,23 @@
-"""HTTP client for URLs that users control. It refuses to connect to non-public addresses."""
+"""Outgoing HTTP: a shared TLS context, and a client for user-supplied URLs that refuses
+to connect to non-public addresses."""
 
 import asyncio
 import ipaddress
 import socket
+import ssl
+from functools import lru_cache
 from urllib.parse import urlsplit
 
 import httpcore
 import httpx
 
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+@lru_cache
+def tls_context() -> ssl.SSLContext:
+    """Shared by all clients. Loading the CA certificates takes long enough to notice per request."""
+    return httpx.create_ssl_context()
 
 
 class BlockedAddressError(httpcore.ConnectError):
@@ -78,11 +87,11 @@ class PublicOnlyBackend(httpcore.AsyncNetworkBackend):
 
 
 def public_client(timeout: float) -> httpx.AsyncClient:
-    transport = httpx.AsyncHTTPTransport()
+    transport = httpx.AsyncHTTPTransport(verify=tls_context())
     # httpx has no public option for the network backend.
     transport._pool = httpcore.AsyncConnectionPool(
-        ssl_context=httpx.create_ssl_context(), network_backend=PublicOnlyBackend()
+        ssl_context=tls_context(), network_backend=PublicOnlyBackend()
     )
     # Redirects stay off (the httpx default) and proxies from the environment are ignored,
     # since a proxy would resolve the host out of our control.
-    return httpx.AsyncClient(transport=transport, timeout=timeout, trust_env=False)
+    return httpx.AsyncClient(transport=transport, timeout=timeout, trust_env=False, verify=tls_context())

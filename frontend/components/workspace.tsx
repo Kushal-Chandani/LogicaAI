@@ -1,11 +1,23 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { MessageList } from "@/components/message-list";
 import { ProviderSettings } from "@/components/provider-settings";
-import { api, errorMessage, type Message, type Provider, type Thread } from "@/lib/api";
+import { RunProgress } from "@/components/run-progress";
+import {
+  api,
+  ApiError,
+  errorMessage,
+  streamRun,
+  type Message,
+  type Provider,
+  type RunEvent,
+  type Thread,
+} from "@/lib/api";
 
-export function Workspace({ credits }: { credits: number }) {
+export function Workspace({ credits: initialCredits }: { credits: number }) {
+  const [credits, setCredits] = useState(initialCredits);
   const [threads, setThreads] = useState<Thread[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -14,6 +26,7 @@ export function Workspace({ credits }: { credits: number }) {
   const [model, setModel] = useState("");
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<{ threadId: string | null; content: string } | null>(null);
+  const [progress, setProgress] = useState<RunEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -86,11 +99,12 @@ export function Workspace({ credits }: { credits: number }) {
 
   const send = async () => {
     const content = draft.trim();
-    if (!content || !selected || !selectedModel || pending) {
+    if (!content || !selected || !selectedModel || pending || credits === 0) {
       return;
     }
     let threadId = activeId;
     setPending({ threadId, content });
+    setProgress([]);
     setDraft("");
     setError(null);
     try {
@@ -110,11 +124,22 @@ export function Workspace({ credits }: { credits: number }) {
       } else if (current?.provider !== choice.provider || current?.model !== choice.model) {
         await api(`/threads/${threadId}`, "PATCH", choice);
       }
-      const added = await api<Message[]>(`/threads/${threadId}/messages`, "POST", { content });
-      if (activeRef.current === threadId) {
-        setMessages((items) => [...items, ...added]);
+      for await (const event of streamRun(threadId, content)) {
+        if (event.type === "done") {
+          setCredits(event.credits);
+          setPending(null);
+          if (activeRef.current === threadId) {
+            setMessages((items) => [...items, ...event.messages]);
+          }
+        } else if (event.type === "error") {
+          setCredits(event.credits);
+          throw new ApiError(502, event.message);
+        } else {
+          setProgress((events) => [...events, event]);
+        }
       }
-      await loadThreads();
+      // Only reorders the sidebar, so it must not hold up or fail the answer.
+      loadThreads().catch(() => {});
     } catch (cause) {
       if (activeRef.current === threadId) {
         setError(errorMessage(cause));
@@ -170,7 +195,14 @@ export function Workspace({ credits }: { credits: number }) {
       <section className="flex min-h-0 min-w-0 flex-col p-6">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
           <h1 className="text-2xl font-semibold text-ink">Research workspace</h1>
-          <p className="text-sm text-ink/60">Credits: {credits}</p>
+          <p className="text-sm text-ink/60">
+            Credits: {credits}
+            {credits === 0 ? (
+              <Link href="/paywall" className="ml-3 text-signal underline">
+                Get more credits
+              </Link>
+            ) : null}
+          </p>
         </header>
 
         <div className="flex-1 overflow-y-auto py-6">
@@ -184,9 +216,7 @@ export function Workspace({ credits }: { credits: number }) {
                   <p className="ml-auto max-w-[85%] whitespace-pre-wrap break-words border border-ink bg-ink px-4 py-3 leading-7 text-white">
                     {pending.content}
                   </p>
-                  <p role="status" className="text-sm text-ink/60">
-                    Thinking...
-                  </p>
+                  <RunProgress events={progress} />
                 </div>
               ) : null}
               {activeId === null && !pending ? (
@@ -199,7 +229,9 @@ export function Workspace({ credits }: { credits: number }) {
                         Open settings
                       </button>
                     </p>
-                  ) : null}
+                  ) : (
+                    <p className="mt-3 leading-7 text-ink/65">Each question costs one credit.</p>
+                  )}
                 </div>
               ) : null}
             </>
@@ -261,7 +293,7 @@ export function Workspace({ credits }: { credits: number }) {
                 className="min-w-0 flex-1 border border-line px-2 py-2 text-sm"
               />
               <button
-                disabled={!draft.trim() || !selected || !selectedModel || pending !== null}
+                disabled={!draft.trim() || !selected || !selectedModel || pending !== null || credits === 0}
                 className="border border-pine bg-pine px-5 py-2 text-sm font-medium text-white disabled:opacity-60"
               >
                 Send

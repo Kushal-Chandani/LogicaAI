@@ -15,6 +15,7 @@ TEST_ENV = {
     "STRIPE_PRICE_ID": "price_test",
     "LOGICAAI_COUPON_CODE": "SID_DRDROID",
     "LOGICAAI_INITIAL_CREDITS": "5",
+    "BRAVE_API_KEY": "",
     "LOGICAAI_ENCRYPTION_KEY": "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=",
 }
 os.environ.update(TEST_ENV)
@@ -40,6 +41,8 @@ class FakeRepo:
         self.provider_keys = {}
         self.threads = {}
         self.messages = []
+        self.usage = []
+        self.refunds = []
 
     async def sync_profile(self, user_id, email):
         self.synced.append((user_id, email))
@@ -55,6 +58,20 @@ class FakeRepo:
 
     async def get_entitlement(self, user_id):
         return self.entitlement
+
+    async def spend_credit(self, user_id, run_id):
+        if self.entitlement["credits"] < 1:
+            return {"spent": False, "credits": 0}
+        self.entitlement["credits"] -= 1
+        return {"spent": True, "credits": self.entitlement["credits"]}
+
+    async def refund_credit(self, user_id, run_id):
+        self.refunds.append(run_id)
+        self.entitlement["credits"] += 1
+        return {"credits": self.entitlement["credits"]}
+
+    async def add_usage(self, event):
+        self.usage.append(event)
 
     async def list_provider_keys(self, user_id):
         return [row for (owner, _), row in self.provider_keys.items() if owner == user_id]
@@ -152,6 +169,13 @@ class FakeModel:
 
     def reply(self, content=None, **message):
         self.replies.append({"choices": [{"message": {"role": "assistant", "content": content, **message}}]})
+
+    def search(self, *queries):
+        calls = [
+            {"id": f"c{i}", "type": "function", "function": {"name": "web_search", "arguments": json.dumps({"query": q})}}
+            for i, q in enumerate(queries)
+        ]
+        self.reply(tool_calls=calls)
 
     def fail(self, status_code, body=None):
         self.replies.append(httpx.Response(status_code, json=body or {}))

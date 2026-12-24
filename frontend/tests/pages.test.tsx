@@ -57,6 +57,11 @@ describe("/app", () => {
     await expect(app()).rejects.toThrow("redirect:/paywall?backend=unavailable");
   });
 
+  it("stays open when the credits run out", async () => {
+    backend("active", 0);
+    expect(await app()).toMatch(/Credits: (<!-- -->)?0/);
+  });
+
   it("shows the workspace and credits to entitled users", async () => {
     backend("active", 5);
     expect(await app()).toMatch(/Credits: (<!-- -->)?5/);
@@ -73,6 +78,11 @@ describe("/paywall", () => {
   it("sends entitled users to the app", async () => {
     backend("active", 5);
     await expect(paywall()).rejects.toThrow("redirect:/app");
+  });
+
+  it("sells more credits to unlocked users who ran out", async () => {
+    backend("active", 0);
+    expect(await paywall()).toContain("Redeem coupon");
   });
 
   it("stays open for entitled users in Stripe test mode", async () => {
