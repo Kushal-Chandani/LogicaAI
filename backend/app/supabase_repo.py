@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
@@ -98,6 +99,74 @@ class SupabaseRepository:
 
     async def add_usage(self, event: dict[str, Any]) -> None:
         await self._rest("POST", "usage_events", json=event)
+
+    async def usage_summary(self, user_id: str, thread_id: str | None = None) -> dict[str, Any]:
+        return await self._rpc("usage_summary", {"p_user_id": user_id, "p_thread_id": thread_id})
+
+    async def get_cached_response(self, user_id: str, request_hash: str, since: datetime) -> dict[str, Any] | None:
+        params = {
+            "user_id": f"eq.{user_id}",
+            "request_hash": f"eq.{request_hash}",
+            "created_at": f"gte.{since.isoformat()}",
+            "select": "response",
+        }
+        rows = await self._rest("GET", "response_cache", params)
+        return rows[0]["response"] if rows else None
+
+    async def save_cached_response(
+        self, user_id: str, request_hash: str, response: dict[str, Any], now: datetime, ttl: timedelta
+    ) -> None:
+        """Store a response, and drop the user's expired ones."""
+        expired = {"user_id": f"eq.{user_id}", "created_at": f"lt.{(now - ttl).isoformat()}", "select": "request_hash"}
+        await self._rest("DELETE", "response_cache", expired)
+        row = {
+            "user_id": user_id,
+            "request_hash": request_hash,
+            "response": response,
+            "created_at": now.isoformat(),
+        }
+        await self._rest(
+            "POST",
+            "response_cache",
+            {"select": "request_hash"},
+            row,
+            prefer="return=representation,resolution=merge-duplicates",
+        )
+
+    async def list_prices(self, user_id: str) -> list[dict[str, Any]]:
+        return await self._rest("GET", "model_prices", {"user_id": f"eq.{user_id}", "order": "provider,model"})
+
+    async def get_price(self, user_id: str, provider: str, model: str) -> dict[str, Any] | None:
+        params = {"user_id": f"eq.{user_id}", "provider": f"eq.{provider}", "model": f"eq.{model}"}
+        rows = await self._rest("GET", "model_prices", params)
+        return rows[0] if rows else None
+
+    async def save_price(self, user_id: str, price: dict[str, Any]) -> None:
+        await self._rest(
+            "POST",
+            "model_prices",
+            json={**price, "user_id": user_id},
+            prefer="return=representation,resolution=merge-duplicates",
+        )
+
+    async def delete_price(self, user_id: str, provider: str, model: str) -> None:
+        params = {"user_id": f"eq.{user_id}", "provider": f"eq.{provider}", "model": f"eq.{model}"}
+        await self._rest("DELETE", "model_prices", params)
+
+    async def list_api_keys(self, user_id: str) -> list[dict[str, Any]]:
+        params = {"user_id": f"eq.{user_id}", "select": "id,name,key_hint,created_at", "order": "created_at.desc"}
+        return await self._rest("GET", "api_keys", params)
+
+    async def create_api_key(self, user_id: str, name: str, key_hash: str, key_hint: str) -> dict[str, Any]:
+        row = {"user_id": user_id, "name": name, "key_hash": key_hash, "key_hint": key_hint}
+        return (await self._rest("POST", "api_keys", json=row))[0]
+
+    async def delete_api_key(self, user_id: str, key_id: str) -> None:
+        await self._rest("DELETE", "api_keys", {"user_id": f"eq.{user_id}", "id": f"eq.{key_id}"})
+
+    async def get_api_key_user(self, key_hash: str) -> str | None:
+        rows = await self._rest("GET", "api_keys", {"key_hash": f"eq.{key_hash}", "select": "user_id"})
+        return rows[0]["user_id"] if rows else None
 
     async def list_provider_keys(self, user_id: str) -> list[dict[str, Any]]:
         return await self._rest(

@@ -16,6 +16,27 @@ export type Message = { id: string; role: "user" | "assistant"; content: string;
 
 export type Thread = { id: string; title: string; provider: string; model: string };
 
+export type Usage = {
+  model_calls: number;
+  cache_hits: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  cost_usd: number;
+  unpriced_calls: number;
+};
+
+/** US dollars per million tokens. */
+export type Price = {
+  provider: string;
+  model: string;
+  input_price: number;
+  output_price: number;
+  cached_price: number | null;
+};
+
+export type ApiKey = { id: string; name: string; key_hint: string };
+
 export type RunEvent =
   | { type: "thinking"; step: number }
   | { type: "search"; query: string }

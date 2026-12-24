@@ -43,6 +43,9 @@ class FakeRepo:
         self.messages = []
         self.usage = []
         self.refunds = []
+        self.cache = {}
+        self.prices = {}
+        self.api_keys = {}
 
     async def sync_profile(self, user_id, email):
         self.synced.append((user_id, email))
@@ -72,6 +75,43 @@ class FakeRepo:
 
     async def add_usage(self, event):
         self.usage.append(event)
+
+    async def usage_summary(self, user_id, thread_id=None):
+        return {"user_id": user_id, "thread_id": thread_id}
+
+    async def get_cached_response(self, user_id, request_hash, since):
+        response, created_at = self.cache.get((user_id, request_hash), (None, since))
+        return response if created_at >= since else None
+
+    async def save_cached_response(self, user_id, request_hash, response, now, ttl):
+        self.cache[user_id, request_hash] = (response, now)
+
+    async def list_prices(self, user_id):
+        return [price for (owner, *_), price in self.prices.items() if owner == user_id]
+
+    async def get_price(self, user_id, provider, model):
+        return self.prices.get((user_id, provider, model))
+
+    async def save_price(self, user_id, price):
+        self.prices[user_id, price["provider"], price["model"]] = price
+
+    async def delete_price(self, user_id, provider, model):
+        self.prices.pop((user_id, provider, model), None)
+
+    async def list_api_keys(self, user_id):
+        return [{k: v for k, v in r.items() if k != "key_hash"} for r in self.api_keys.values() if r["user_id"] == user_id]
+
+    async def create_api_key(self, user_id, name, key_hash, key_hint):
+        row = {"id": str(uuid4()), "user_id": user_id, "name": name, "key_hash": key_hash, "key_hint": key_hint}
+        self.api_keys[row["id"]] = row
+        return row
+
+    async def delete_api_key(self, user_id, key_id):
+        if self.api_keys.get(key_id, {}).get("user_id") == user_id:
+            del self.api_keys[key_id]
+
+    async def get_api_key_user(self, key_hash):
+        return next((row["user_id"] for row in self.api_keys.values() if row["key_hash"] == key_hash), None)
 
     async def list_provider_keys(self, user_id):
         return [row for (owner, _), row in self.provider_keys.items() if owner == user_id]

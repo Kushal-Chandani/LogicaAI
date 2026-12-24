@@ -28,6 +28,16 @@ const messages = (text: string) => [
   { id: `${text}-2`, role: "assistant", content: `${text} answer`, sources: [{ id: 1, title: `${text} source`, url: "https://a.example" }] },
 ];
 
+const usage = (input_tokens: number) => ({
+  model_calls: input_tokens ? 1 : 0,
+  cache_hits: 0,
+  input_tokens,
+  output_tokens: 5,
+  cached_tokens: 0,
+  cost_usd: 0.5,
+  unpriced_calls: 0,
+});
+
 type Handler = (body?: unknown) => unknown;
 let routes: Record<string, Handler>;
 
@@ -35,6 +45,11 @@ beforeEach(() => {
   routes = {
     "GET /providers": () => [provider("groq", "Groq", "llama"), provider("openrouter", "OpenRouter", "gpt")],
     "GET /threads": () => threads,
+    "GET /threads/t1/usage": () => usage(1200),
+    "GET /threads/t2/usage": () => usage(0),
+    "GET /threads/t3/usage": () => usage(10),
+    "GET /prices": () => [],
+    "GET /api-keys": () => [],
     "GET /threads/t1": () => ({ ...threads[0], messages: messages("one") }),
     "GET /threads/t2": () => ({ ...threads[1], messages: messages("two") }),
   };
@@ -188,6 +203,21 @@ describe("Workspace", () => {
     await waitFor(() => expect(calls("GET", "/threads")).toHaveLength(2));
 
     expect(screen.queryByText("late answer")).toBeNull();
+  });
+
+  it("shows usage per chat and refreshes it after an answer", async () => {
+    answers(done("next"));
+    render(<Workspace credits={5} />);
+    await open("First chat");
+    expect(await screen.findByText(/1,200 in/)).toBeTruthy();
+
+    routes["GET /threads/t1/usage"] = () => usage(3400);
+    await ask("More");
+    expect(await screen.findByText(/3,400 in/)).toBeTruthy();
+
+    await open("Second chat");
+    await screen.findByText("two answer");
+    expect(screen.queryByText(/3,400 in/)).toBeNull();
   });
 
   it("deletes a thread after confirmation", async () => {

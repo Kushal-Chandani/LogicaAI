@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import HTTPException
@@ -146,3 +147,24 @@ async def test_messages_are_saved_in_one_request(settings, mock_http):
         {"role": "user", "content": "a", "user_id": "user-1", "thread_id": "t1"},
         {"role": "assistant", "content": "b", "user_id": "user-1", "thread_id": "t1"},
     ]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda r: r.get_cached_response("user-1", "h", datetime.now(UTC)),
+        lambda r: r.save_cached_response("user-1", "h", {}, datetime.now(UTC), timedelta(hours=1)),
+        lambda r: r.list_prices("user-1"),
+        lambda r: r.get_price("user-1", "groq", "m"),
+        lambda r: r.delete_price("user-1", "groq", "m"),
+        lambda r: r.list_api_keys("user-1"),
+        lambda r: r.delete_api_key("user-1", "k1"),
+    ],
+)
+async def test_every_phase_4_query_filters_by_user(settings, mock_http, call):
+    requests = mock_http(200, [{"response": {}}])
+
+    await call(SupabaseRepository(settings))
+
+    assert requests[0].url.params["user_id"] == "eq.user-1"
+    assert "key_hash" not in requests[0].url.params.get("select", "")

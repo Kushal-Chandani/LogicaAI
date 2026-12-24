@@ -2,9 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { ApiKeySettings } from "@/components/api-key-settings";
 import { MessageList } from "@/components/message-list";
+import { PriceSettings } from "@/components/price-settings";
 import { ProviderSettings } from "@/components/provider-settings";
 import { RunProgress } from "@/components/run-progress";
+import { UsageSummary } from "@/components/usage-summary";
 import {
   api,
   ApiError,
@@ -14,6 +17,7 @@ import {
   type Provider,
   type RunEvent,
   type Thread,
+  type Usage,
 } from "@/lib/api";
 
 export function Workspace({ credits: initialCredits }: { credits: number }) {
@@ -26,6 +30,7 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
   const [model, setModel] = useState("");
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<{ threadId: string | null; content: string } | null>(null);
+  const [usage, setUsage] = useState<Usage | null>(null);
   const [progress, setProgress] = useState<RunEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
@@ -37,6 +42,14 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
 
   const loadProviders = async () => setProviders(await api<Provider[]>("/providers"));
   const loadThreads = async () => setThreads(await api<Thread[]>("/threads"));
+
+  // Usage is extra information, so the chat works without it.
+  const loadUsage = async (threadId: string) => {
+    const loadedUsage = await api<Usage>(`/threads/${threadId}/usage`).catch(() => null);
+    if (activeRef.current === threadId) {
+      setUsage(loadedUsage);
+    }
+  };
 
   useEffect(() => {
     Promise.all([api<Provider[]>("/providers"), api<Thread[]>("/threads")])
@@ -56,6 +69,7 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
     activeRef.current = id;
     setActiveId(id);
     setMessages([]);
+    setUsage(null);
     setError(null);
     setShowSettings(false);
   };
@@ -70,6 +84,7 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
     activate(thread.id);
     setProviderId(thread.provider);
     setModel(thread.model);
+    void loadUsage(thread.id);
     try {
       const { messages: stored } = await api<{ messages: Message[] }>(`/threads/${thread.id}`);
       if (activeRef.current === thread.id) {
@@ -147,6 +162,9 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
       }
     } finally {
       setPending(null);
+      if (threadId) {
+        void loadUsage(threadId);
+      }
     }
   };
 
@@ -194,7 +212,10 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
 
       <section className="flex min-h-0 min-w-0 flex-col p-6">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
-          <h1 className="text-2xl font-semibold text-ink">Research workspace</h1>
+          <div>
+            <h1 className="text-2xl font-semibold text-ink">Research workspace</h1>
+            {usage && !showSettings ? <UsageSummary usage={usage} /> : null}
+          </div>
           <p className="text-sm text-ink/60">
             Credits: {credits}
             {credits === 0 ? (
@@ -207,7 +228,11 @@ export function Workspace({ credits: initialCredits }: { credits: number }) {
 
         <div className="flex-1 overflow-y-auto py-6">
           {showSettings ? (
-            <ProviderSettings providers={providers} onChange={loadProviders} />
+            <div className="grid gap-10">
+              <ProviderSettings providers={providers} onChange={loadProviders} />
+              <PriceSettings providers={providers} />
+              <ApiKeySettings />
+            </div>
           ) : (
             <>
               <MessageList messages={messages} />

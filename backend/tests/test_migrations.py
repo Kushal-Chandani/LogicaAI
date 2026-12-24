@@ -20,6 +20,7 @@ RPC_CALLS = {
     "redeem_coupon": "select redeem_coupon(%(user)s, 'SID_DRDROID')",
     "grant_payment_credits": "select grant_payment_credits(%(user)s, 'cs_1', null, 500, 'usd', 999)",
     "spend_credit": "select spend_credit(%(user)s, gen_random_uuid())",
+    "usage_summary": "select usage_summary(%(user)s)",
     "refund_credit": "select refund_credit(%(user)s, gen_random_uuid())",
 }
 
@@ -353,3 +354,45 @@ def test_usage_is_private_and_survives_thread_deletion(db):
     act_as(db, me)
 
     assert db.execute("select user_id, thread_id from usage_events").fetchall() == [(me, None)]
+
+
+def add_usage(db, user, thread, cost, cache_hit=False):
+    db.execute(
+        "insert into usage_events (user_id, thread_id, run_id, provider, model, input_tokens, output_tokens,"
+        " cached_tokens, cost_usd, cache_hit) values (%s, %s, gen_random_uuid(), 'groq', 'm', 100, 10, 40, %s, %s)",
+        [user, thread, cost, cache_hit],
+    )
+
+
+def test_usage_summary(db):
+    user, other = new_user(db), new_user(db)
+    thread, second = new_thread(db, user), new_thread(db, user)
+    add_usage(db, user, thread, "0.0000000123")
+    add_usage(db, user, thread, None)
+    add_usage(db, user, thread, 0, cache_hit=True)
+    add_usage(db, user, second, 1)
+    add_usage(db, other, new_thread(db, other), 100)
+
+    in_thread = scalar(db, "select usage_summary(%s, %s)", user, thread)
+    assert in_thread == {
+        "model_calls": 2,
+        "cache_hits": 1,
+        "input_tokens": 300,
+        "output_tokens": 30,
+        "cached_tokens": 120,
+        "cost_usd": pytest.approx(0.0000000123),
+        "unpriced_calls": 1,
+    }
+    assert scalar(db, "select usage_summary(%s)", user)["model_calls"] == 3
+    assert scalar(db, "select usage_summary(%s)", new_user(db))["cost_usd"] == 0
+
+
+def test_cache_and_api_keys_are_hidden_from_clients(db):
+    user = new_user(db)
+    db.execute("insert into response_cache (user_id, request_hash, response) values (%s, 'h', '{}')", [user])
+    db.execute("insert into api_keys (user_id, name, key_hash, key_hint) values (%s, 'n', 'h', 'x')", [user])
+
+    act_as(db, user)
+
+    assert db.execute("select * from response_cache").fetchall() == []
+    assert db.execute("select * from api_keys").fetchall() == []

@@ -13,8 +13,9 @@ from pydantic import BaseModel, Field
 
 from app.agent import AgentRun
 from app.auth import AuthUser, get_current_user
+from app.completions import Completions
 from app.config import Settings, get_settings
-from app.llm import ProviderConfig, ProviderError, chat_completion, token_usage
+from app.llm import ProviderConfig, ProviderError
 from app.providers import load_provider
 from app.search import Search, search_dep
 from app.supabase_repo import SupabaseRepository, repo_dep
@@ -95,23 +96,6 @@ async def _run(
     content: str,
     credits: int,
 ) -> None:
-    async def complete(body: dict[str, Any]) -> dict[str, Any]:
-        completion = await chat_completion(config, body)
-        try:
-            await repo.add_usage(
-                {
-                    "user_id": user_id,
-                    "thread_id": thread["id"],
-                    "run_id": run_id,
-                    "provider": config.provider,
-                    "model": thread["model"],
-                    **token_usage(completion),
-                }
-            )
-        except Exception:
-            logger.exception("Could not record usage for run %s", run_id)
-        return completion
-
     async def fail(message: str, refund: bool) -> None:
         remaining = credits
         if refund:
@@ -121,7 +105,10 @@ async def _run(
                 logger.exception("Could not refund run %s", run_id)
         events.put_nowait({"type": "error", "message": message, "credits": remaining})
 
-    run = AgentRun(complete=complete, search=search, emit=events.put_nowait, model=thread["model"])
+    completions = Completions(repo, config, user_id, run_id, thread["id"])
+    run = AgentRun(
+        complete=completions.complete, search=search, emit=events.put_nowait, model=thread["model"]
+    )
     question = {"role": "user", "content": content}
     try:
         history = recent_history([*await repo.list_messages(user_id, thread["id"]), question])

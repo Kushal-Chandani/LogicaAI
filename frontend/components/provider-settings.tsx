@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { api, errorMessage, type Provider } from "@/lib/api";
 
-const inputClass = "mt-1 w-full border border-line px-3 py-2 text-sm outline-none focus:border-ink";
+export const inputClass = "mt-1 w-full border border-line px-3 py-2 text-sm outline-none focus:border-ink";
 
 function ProviderForm({ provider, onChange }: { provider: Provider; onChange: () => Promise<void> }) {
   const [model, setModel] = useState(provider.model ?? "");

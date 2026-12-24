@@ -6,7 +6,9 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ auth: { exchangeCodeForSession } }),
 }));
 
-beforeEach(() => exchangeCodeForSession.mockReset());
+beforeEach(() => {
+  exchangeCodeForSession.mockReset();
+});
 
 it("exchanges the code and redirects to the paywall", async () => {
   const response = await GET(new Request("http://localhost:3000/auth/callback?code=abc"));

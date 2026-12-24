@@ -1,10 +1,10 @@
 # LogicaAI
 
-LogicaAI is an AI-powered deep research platform that will combine agentic reasoning, web search, conversation history, report artifacts, and usage-based billing.
+LogicaAI is an AI-powered deep research platform that combines agentic reasoning, web search, conversation history, and usage tracking. Report artifacts are planned.
 
 ## Current Status
 
-Phases 1 to 3 are complete and covered by automated tests.
+Phases 1 to 4 are complete and covered by automated tests.
 
 Implemented:
 
@@ -37,14 +37,21 @@ Phase 3, deep research agent:
 - Each run is limited to 8 model calls, 12 searches, 5 minutes, and about 200,000 tokens.
 - Input, output, and cached tokens are recorded for every model call.
 
+Phase 4, usage, cost and cache:
+
+- Each chat shows its input, cached, and output tokens and its cost.
+- Costs use the model prices the user enters in Settings. OpenRouter reports its own costs. A cost without a known price is shown as unknown, not as zero.
+- Identical model requests from the same user are answered from a cache for 24 hours.
+- An OpenAI-compatible endpoint at `/v1/chat/completions`, described below.
+
 Verified by automated checks:
 
-- Backend: auth, billing, signed Stripe webhooks, threads, agent runs and their limits, provider keys, blocked internal addresses and the Supabase repository layer, with external services faked.
+- Backend: auth, billing, signed Stripe webhooks, threads, agent runs and their limits, costs, caching, the OpenAI-compatible endpoint, provider keys, blocked internal addresses and the Supabase repository layer, with external services faked.
 - Database: all migrations on a real Postgres, covering coupon and payment idempotency, credit spending and refunds, row-level security and function permissions.
 - Frontend: route protection, page redirects, OAuth callback, login, paywall and workspace components.
 - Lint, type check and production build.
 
-Real GitHub/Google login and a real Stripe checkout are not automated. Check them with the review flow below.
+Real GitHub/Google login, Stripe checkout, model providers, and Brave Search are not automated. Check them with the review flow below.
 
 ## Local Development
 
@@ -146,14 +153,23 @@ SID_DRDROID
 http://localhost:3000/paywall?test=stripe
 ```
 
+## OpenAI-Compatible API
+
+Create a key under Settings, then use it from any OpenAI-compatible client. Models are written as `provider/model`, where the provider is `groq`, `openrouter`, `nvidia`, or `custom`:
+
+```bash
+curl http://localhost:8000/v1/chat/completions \
+  -H "Authorization: Bearer lgai_your_key" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "groq/your-model", "messages": [{"role": "user", "content": "Hello"}]}'
+```
+
+- Requests go straight to your provider, without the research agent.
+- A request costs one credit. Failed requests are refunded, and cached ones are free.
+- The `X-LogicaAI-Cache` response header is `hit` or `miss`. Send `Cache-Control: no-cache` to skip the cache.
+- With `"stream": true` the answer arrives in stream format, but only once it is complete.
+
 ## Coming Next
-
-### Phase 4: Usage, Cost, and Cache
-
-- Compute chat cost from the recorded tokens, based on the selected provider/model pricing.
-- Add per-chat usage and cost stats.
-- Add exact-request caching for repeated OpenAI-compatible calls, scoped per user.
-- Add a LogicaAI OpenAI-compatible endpoint at `/v1/chat/completions`, authenticated with LogicaAI API keys because Supabase tokens expire quickly.
 
 ### Phase 5: PDF Reports and Polish
 

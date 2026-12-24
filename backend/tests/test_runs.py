@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from app import agent, main, runs
+from app import agent, completions, main, runs
 from app.search import SearchError, search_dep
 
 MOON = {"title": "Moon", "url": "https://moon.example", "snippet": "384,400 km"}
@@ -137,7 +137,7 @@ def test_time_limit(user_client, thread, model, monkeypatch, repo):
         await asyncio.sleep(5)
 
     monkeypatch.setattr(agent, "MAX_SECONDS", 0.05)
-    monkeypatch.setattr(runs, "chat_completion", slow)
+    monkeypatch.setattr(completions, "chat_completion", slow)
 
     assert "took too long" in events(ask(user_client, thread))[-1]["message"]
     assert repo.entitlement["credits"] == 5
@@ -168,6 +168,29 @@ def test_usage_is_recorded_for_every_model_call(user_client, thread, model, web,
     assert (first["thread_id"], first["provider"], first["model"]) == (thread["id"], "groq", "llama")
     assert (first["input_tokens"], first["output_tokens"], first["cached_tokens"]) == (100, 20, 40)
     assert (second["input_tokens"], second["output_tokens"], second["cached_tokens"]) == (0, 0, 0)
+
+
+def test_same_question_in_a_new_thread_uses_the_cache(user_client, thread, model, repo):
+    model.reply("Cached answer")
+    other = user_client.post("/threads", json={"title": "b", "provider": "groq", "model": "llama"}).json()
+
+    ask(user_client, thread)
+    result = events(ask(user_client, other))
+
+    assert result[-1]["messages"][1]["content"] == "Cached answer"
+    assert len(model.requests) == 1
+    assert [u["cache_hit"] for u in repo.usage] == [False, True]
+
+
+def test_bookkeeping_failures_do_not_fail_the_run(user_client, thread, model, repo, monkeypatch):
+    async def broken(*args):
+        raise RuntimeError("down")
+
+    for method in ("get_cached_response", "save_cached_response", "get_price", "add_usage"):
+        monkeypatch.setattr(repo, method, broken)
+    model.reply("Fine")
+
+    assert events(ask(user_client, thread))[-1]["type"] == "done"
 
 
 def test_no_credits_means_no_model_call(user_client, thread, model, repo):

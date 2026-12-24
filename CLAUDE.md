@@ -54,6 +54,8 @@ The coupon is configured in two places that must agree: `LOGICAAI_COUPON_CODE` (
 
 **Agent runs.** `POST /threads/{id}/messages` (`app/runs.py`) spends one credit, then starts a background task and streams its events as SSE. The task is separate from the response, so a run finishes and is saved even if the client disconnects. `_active_threads` allows one run per thread, but only within a single process. `app/agent.py` holds the loop and its limits; on the last allowed step it sends `tool_choice: "none"` to force an answer. Failed runs are refunded, except provider errors after a search: custom endpoints are user-controlled, so refunding those would give away free searches. Source numbers restart in every run, so citations are stripped from replayed answers.
 
+**Model calls.** Both the agent and `/v1/chat/completions` (`app/openai_api.py`) call models through `Completions` in `app/completions.py`, which handles the per-user 24-hour cache, usage events and cost. Its bookkeeping errors are logged and never fail a call. `cost_usd` is null when the price is unknown; keep it distinct from zero. Costs are fixed when recorded, so later price changes do not alter them. `/v1` authenticates with LogicaAI API keys, stored as SHA-256 hashes, and returns errors in OpenAI's format.
+
 ## Testing
 
 - `backend/tests/test_migrations.py` applies the real migrations to a Postgres container, with `supabase_stub.sql` standing in for Supabase's `auth` schema, roles and default grants. It skips silently when Docker is down, so check for skips after changing SQL.
